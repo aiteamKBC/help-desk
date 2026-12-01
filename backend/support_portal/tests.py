@@ -174,6 +174,42 @@ class LearnerLookupTests(SimpleTestCase):
         )
         resolve_public_support_requester.assert_called_once_with("synced@example.com")
 
+    @override_settings(SUPPORT_COACH_ACCESS_GROUPS=["coach access", "call centre coach access"])
+    def test_verify_email_response_recognizes_call_centre_coach_access_for_lms_learner(self):
+        email = "coach@example.com"
+        learner = {"id": 9, "full_name": "Coach", "email": email}
+
+        with (
+            patch.object(services, "find_lms_learner_by_email", return_value=learner),
+            patch.object(services, "fetch_public_requester_account_by_email", return_value=None),
+            patch.object(
+                services,
+                "legacy_auth_user_has_group_by_email",
+                side_effect=lambda requester_email, group_name: (
+                    requester_email == email and group_name == "call centre coach access"
+                ),
+            ) as has_group,
+            patch.object(services, "find_latest_active_ticket_for_learner", return_value=None),
+        ):
+            response = services.get_verify_email_response({"email": email})
+
+        self.assertEqual(response["requesterRole"], "coach")
+        self.assertEqual(response["requesterSource"], "lms_learners")
+        self.assertTrue(services.can_requester_submit_for_learner(response["requesterRole"], response["requesterSource"]))
+        has_group.assert_any_call(email, "call centre coach access")
+
+    @override_settings(SUPPORT_COACH_ACCESS_GROUPS=["regional coach access"])
+    def test_coach_access_group_names_can_be_configured_for_all_requesters(self):
+        with patch.object(
+            services,
+            "legacy_auth_user_has_group_by_email",
+            side_effect=lambda _email, group_name: group_name == "regional coach access",
+        ) as has_group:
+            role = services.apply_public_requester_role_overrides("coach@example.com", "user")
+
+        self.assertEqual(role, "coach")
+        has_group.assert_called_once_with("coach@example.com", "regional coach access")
+
     def test_resolve_public_support_requester_accepts_entra_user_after_kbc_miss(self):
         entra_user = {
             "id": "entra-user-123",

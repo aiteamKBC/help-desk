@@ -38,6 +38,15 @@ Django reads its environment from:
 
 The existing `DATABASE_URL`, `SUPPORT_PORTAL_PASSWORD`, `N8N_BOOKING_WEBHOOK_URL`, and `N8N_CHATBOT_WEBHOOK_URL` values can be reused during migration.
 
+Requester coach roles can be inferred from active auth-group membership in
+`KBC_AUTH_DATABASE_URL` (falling back to `LEGACY_DATABASE_URL`). Set
+`SUPPORT_COACH_ACCESS_GROUPS` to comma-separated, exact group names if the auth
+database uses different names. The defaults are `coach access,call centre coach access`.
+An explicit setting replaces those defaults, so include every approved coach group.
+Matching is case-insensitive and applies to every member of each configured group.
+After changing this setting, restart Django and verify that `/api/verify-email`
+returns `requesterRole: "coach"` for a coach.
+
 For the admin console AI panel, you can optionally set `N8N_ADMIN_AI_WEBHOOK_URL` to route the AI Agent `Send` button to a dedicated workflow without changing the learner chatbot webhook.
 
 Ticket attachment metadata is stored in the database; the files themselves are stored in

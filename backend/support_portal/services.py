@@ -36,7 +36,6 @@ from .roles import (
     ACCOUNT_SCOPES,
     ADMIN_ACCESS_GROUP_NAME,
     ADMIN_ACCESS_ROLES,
-    COACH_ACCESS_GROUP_NAME,
     DEFAULT_ACCOUNT_ROLE,
     OPERATIONS_ACCESS_GROUP_NAME,
     PUBLIC_SUPPORT_ACCOUNT_ROLE_SET,
@@ -8659,7 +8658,10 @@ def legacy_auth_user_has_group_by_email(email: Any, group_name: Any) -> bool:
 
 
 def has_public_requester_coach_access(email: Any) -> bool:
-    return legacy_auth_user_has_group_by_email(email, COACH_ACCESS_GROUP_NAME)
+    return any(
+        legacy_auth_user_has_group_by_email(email, group_name)
+        for group_name in settings.SUPPORT_COACH_ACCESS_GROUPS
+    )
 
 
 def has_public_requester_tutor_access(email: Any) -> bool:
