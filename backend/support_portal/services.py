@@ -1855,10 +1855,13 @@ def ensure_requester_can_submit_ai_team_ticket(requester_source: Any) -> None:
         raise ApiError(403, "AI Team requests are not available for standard KBC learner accounts.")
 
 
-def can_requester_submit_for_learner(requester_role: Any, requester_source: Any) -> bool:
+def can_requester_submit_for_learner(requester_role: Any, requester_source: Any, requester_email: Any = "") -> bool:
     if normalize_public_requester_source(requester_source) not in LEARNER_REQUESTER_SOURCES:
         return True
-    return normalize_public_requester_role(requester_role) in {ROLE_COACH, ROLE_TUTOR, ROLE_EMPLOYER}
+    if normalize_public_requester_role(requester_role) in {ROLE_COACH, ROLE_TUTOR, ROLE_EMPLOYER}:
+        return True
+    normalized_email = normalize_email(requester_email)
+    return bool(normalized_email and fetch_legacy_support_user_by_email(normalized_email))
 
 
 def resolve_submitted_for_learner(
@@ -1866,12 +1869,13 @@ def resolve_submitted_for_learner(
     *,
     requester_role: Any,
     requester_source: Any,
+    requester_email: Any = "",
 ) -> dict[str, Any] | None:
     normalized_learner_id = parse_int(submitted_for_learner_id)
     if normalized_learner_id <= 0:
         return None
 
-    if not can_requester_submit_for_learner(requester_role, requester_source):
+    if not can_requester_submit_for_learner(requester_role, requester_source, requester_email):
         raise ApiError(403, "Standard learner accounts cannot submit tickets on behalf of another learner.")
 
     learner = fetch_local_learner_by_id(normalized_learner_id)
@@ -4096,7 +4100,7 @@ def search_kbc_learners(query: str, limit: int = 12, requester_email: Any = "") 
 
     requester_role = requester["role"]
     requester_source = get_public_requester_source(requester)
-    if not can_requester_submit_for_learner(requester_role, requester_source):
+    if not can_requester_submit_for_learner(requester_role, requester_source, normalized_requester_email):
         raise ApiError(403, "This requester cannot submit tickets on behalf of another learner.")
 
     matches = search_local_kbc_learners(normalized_query, normalized_limit)
@@ -9283,6 +9287,7 @@ def list_public_requester_tickets(payload: dict[str, Any]) -> dict[str, Any]:
         "exists": True,
         "requesterRole": requester_role,
         "requesterSource": requester_source,
+        "canSubmitForLearner": can_requester_submit_for_learner(requester_role, requester_source, email),
         "learner": {
             "id": learner["id"] if learner else None,
             "fullName": requester_name,
@@ -10934,6 +10939,7 @@ def serialize_ticket_summary(row: dict[str, Any]) -> dict[str, Any]:
         "statusReason": row.get("status_reason") or "",
         "ticketState": derive_ticket_state(row, chat_state=chat_state),
         "isQuickTicket": is_quick_ticket_record(row),
+        "hasBooking": normalize_bool(row.get("has_booking")),
         "assignedAgentId": int(row["assigned_agent_id"]) if row.get("assigned_agent_id") else None,
         "assignedAgentName": row.get("assigned_agent_name") or "Unassigned",
         "assignedAgentUsername": row.get("assigned_agent_username") or "",
@@ -14981,6 +14987,7 @@ def get_verify_email_response(payload: dict[str, Any]) -> dict[str, Any]:
     response = {
         "exists": True,
         "requesterRole": requester_role,
+        "canSubmitForLearner": can_requester_submit_for_learner(requester_role, requester_source, email),
         "learner": {
             "id": learner["id"] if learner else None,
             "fullName": requester.get("display_name") or (learner.get("full_name") if learner else ""),
@@ -16125,6 +16132,7 @@ ADMIN_TICKET_LIST_DASHBOARD_FILTERS = {
     "closed",
     "slaBreached",
     "quickResolution",
+    "booking",
     "escalation",
     "coverage",
     "learningPlanOther",
@@ -16352,6 +16360,8 @@ def admin_ticket_matches_dashboard_filter(ticket: dict[str, Any], dashboard_filt
         return normalize_sla_status(ticket.get("sla_status")) == "Breached"
     if dashboard_filter == "quickResolution":
         return is_quick_ticket_record(ticket) and not is_coverage_ticket_record(ticket)
+    if dashboard_filter == "booking":
+        return normalize_bool(ticket.get("has_booking"))
     if dashboard_filter == "escalation":
         return is_admin_dashboard_escalation_ticket(ticket)
     if dashboard_filter == "coverage":
@@ -16587,6 +16597,14 @@ ADMIN_TICKET_SQL_QUICK_FILTER_EXPRESSION = f"""
   OR t.status_reason = ANY(%s::text[])
 )
 """
+ADMIN_TICKET_SQL_BOOKING_FILTER_EXPRESSION = """
+EXISTS (
+    SELECT 1
+    FROM support_session_requests booking_request
+    WHERE booking_request.ticket_id = t.id
+      AND booking_request.status IN ('requested', 'scheduled')
+)
+"""
 
 
 def get_admin_ticket_sql_from_clause() -> str:
@@ -16619,7 +16637,7 @@ def get_admin_ticket_sql_from_clause() -> str:
 
 
 def get_admin_ticket_sql_select_clause() -> str:
-    return """
+    return f"""
         SELECT
           t.id,
           t.public_id,
@@ -16633,6 +16651,7 @@ def get_admin_ticket_sql_select_clause() -> str:
           t.priority,
           t.assigned_team,
           t.ticket_type,
+          {ADMIN_TICKET_SQL_BOOKING_FILTER_EXPRESSION} AS has_booking,
           t.workflow_stage,
           t.queue_scope,
           t.dashboard_bucket,
@@ -16963,6 +16982,8 @@ def build_admin_ticket_sql_prefilter(
     elif dashboard_filter == "quickResolution":
         where_clauses.append(f"({ADMIN_TICKET_SQL_QUICK_FILTER_EXPRESSION} AND NOT ({ADMIN_TICKET_SQL_COVERAGE_FILTER_EXPRESSION}))")
         query_params.append(sorted(QUICK_TICKET_STATUS_REASONS))
+    elif dashboard_filter == "booking":
+        where_clauses.append(ADMIN_TICKET_SQL_BOOKING_FILTER_EXPRESSION)
     elif dashboard_filter == "escalation":
         where_clauses.append(f"(t.status_reason = %s OR {ADMIN_TICKET_SQL_DASHBOARD_BUCKET_EXPRESSION} = 'escalation')")
         query_params.append(STATUS_REASON_ESCALATION)
@@ -17136,6 +17157,7 @@ def build_admin_ticket_metric_counts(tickets: list[dict[str, Any]]) -> dict[str,
         "slaBreached": sum(1 for ticket in tickets if admin_ticket_matches_dashboard_filter(ticket, "slaBreached")),
         "coverage": sum(1 for ticket in tickets if admin_ticket_matches_dashboard_filter(ticket, "coverage")),
         "quickResolution": sum(1 for ticket in tickets if admin_ticket_matches_dashboard_filter(ticket, "quickResolution")),
+        "booking": sum(1 for ticket in tickets if admin_ticket_matches_dashboard_filter(ticket, "booking")),
     }
 
 
@@ -17156,7 +17178,8 @@ def build_admin_ticket_metric_count_sql(where_clause: str) -> str:
       COALESCE(SUM(CASE WHEN (t.status = 'Closed' OR {ADMIN_TICKET_SQL_DASHBOARD_BUCKET_EXPRESSION} = 'closed') THEN 1 ELSE 0 END), 0) AS closed,
       COALESCE(SUM(CASE WHEN t.sla_status = 'Breached' THEN 1 ELSE 0 END), 0) AS sla_breached,
       COALESCE(SUM(CASE WHEN {ADMIN_TICKET_SQL_COVERAGE_FILTER_EXPRESSION} THEN 1 ELSE 0 END), 0) AS coverage,
-      COALESCE(SUM(CASE WHEN ({ADMIN_TICKET_SQL_QUICK_FILTER_EXPRESSION} AND NOT ({ADMIN_TICKET_SQL_COVERAGE_FILTER_EXPRESSION})) THEN 1 ELSE 0 END), 0) AS quick_resolution
+      COALESCE(SUM(CASE WHEN ({ADMIN_TICKET_SQL_QUICK_FILTER_EXPRESSION} AND NOT ({ADMIN_TICKET_SQL_COVERAGE_FILTER_EXPRESSION})) THEN 1 ELSE 0 END), 0) AS quick_resolution,
+      COALESCE(SUM(CASE WHEN {ADMIN_TICKET_SQL_BOOKING_FILTER_EXPRESSION} THEN 1 ELSE 0 END), 0) AS booking
     {get_admin_ticket_sql_from_clause()}
     {where_clause}
     """
@@ -17172,6 +17195,7 @@ def normalize_admin_ticket_metric_row(row: dict[str, Any] | None) -> dict[str, i
         "slaBreached": parse_int((row or {}).get("sla_breached")),
         "coverage": parse_int((row or {}).get("coverage")),
         "quickResolution": parse_int((row or {}).get("quick_resolution")),
+        "booking": parse_int((row or {}).get("booking")),
     }
 
 
@@ -22296,6 +22320,7 @@ def create_ticket(payload: dict[str, Any], *, uploaded_files: list[Any] | None =
                 payload.get("submittedForLearnerId"),
                 requester_role=requester_role,
                 requester_source=requester_source,
+                requester_email=email,
             )
             notify_submitted_for_learner = bool(
                 submitted_for_learner and normalize_bool(payload.get("notifySubmittedForLearner"))
@@ -22777,6 +22802,7 @@ def update_ticket(public_id: str, payload: dict[str, Any], *, uploaded_files: li
                     payload.get("submittedForLearnerId"),
                     requester_role=requester_role,
                     requester_source=requester_source,
+                    requester_email=existing_ticket.get("email"),
                 )
                 notify_submitted_for_learner = bool(
                     submitted_for_learner and normalize_bool(payload.get("notifySubmittedForLearner"))

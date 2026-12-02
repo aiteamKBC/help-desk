@@ -62,6 +62,26 @@ describe("LMS sign-in with the requester dashboard", () => {
     }));
   });
 
+  it("keeps staff access when a verified requester also has an LMS learner record", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      exists: true,
+      learner: { fullName: "Staff Member", email: "staff@example.com" },
+      requesterRole: "user",
+      requesterSource: "lms_learners",
+      canSubmitForLearner: true,
+    }), { status: 200 })));
+    renderVerification("/?token=signed-token");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Start New Ticket" }));
+    const destination = JSON.parse((await screen.findByTestId("destination")).textContent || "{}");
+
+    expect(destination.ticket).toMatchObject({
+      requesterRole: "user",
+      requesterSource: "lms_learners",
+      canSubmitForLearner: true,
+    });
+  });
+
   it("prefills a raw email without automatically verifying it", () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

@@ -47,6 +47,12 @@ Matching is case-insensitive and applies to every member of each configured grou
 After changing this setting, restart Django and verify that `/api/verify-email`
 returns `requesterRole: "coach"` for a coach.
 
+The `canSubmitForLearner` response field also grants the "For a learner" flow to
+requesters with active support staff access (Support, Operations, Admin, or an
+active support team's auth group), even if their email exists in the LMS learner
+table. Learner search and ticket submission check the same staff access again on
+the server.
+
 For the admin console AI panel, you can optionally set `N8N_ADMIN_AI_WEBHOOK_URL` to route the AI Agent `Send` button to a dedicated workflow without changing the learner chatbot webhook.
 
 Ticket attachment metadata is stored in the database; the files themselves are stored in

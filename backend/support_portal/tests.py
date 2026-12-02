@@ -151,11 +151,13 @@ class LearnerLookupTests(SimpleTestCase):
             "display_name": "Synced Learner",
             "learner": learner,
             "account": None,
+            "source": "lms_learners",
         }
 
         with (
             patch.object(services, "resolve_public_support_requester", return_value=requester) as resolve_public_support_requester,
             patch.object(services, "find_latest_active_ticket_for_learner", return_value=None),
+            patch.object(services, "fetch_legacy_support_user_by_email", return_value=None),
         ):
             response = services.get_verify_email_response({"email": "SYNCED@EXAMPLE.COM"})
 
@@ -164,6 +166,8 @@ class LearnerLookupTests(SimpleTestCase):
             {
                 "exists": True,
                 "requesterRole": "user",
+                "requesterSource": "lms_learners",
+                "canSubmitForLearner": False,
                 "learner": {
                     "id": 9,
                     "fullName": "Synced Learner",
@@ -173,6 +177,43 @@ class LearnerLookupTests(SimpleTestCase):
             },
         )
         resolve_public_support_requester.assert_called_once_with("synced@example.com")
+
+    def test_lms_staff_can_submit_for_learner_without_coach_role(self):
+        email = "staff@example.com"
+        learner = {"id": 9, "full_name": "Staff Member", "email": email}
+        target_learner = {"id": 12, "full_name": "Learner", "email": "learner@example.com", "source": "lms_learners"}
+        requester = {
+            "email": email,
+            "role": "user",
+            "source": "lms_learners",
+            "display_name": "Staff Member",
+            "learner": learner,
+            "account": None,
+        }
+
+        with (
+            patch.object(services, "resolve_public_support_requester", return_value=requester),
+            patch.object(services, "find_latest_active_ticket_for_learner", return_value=None),
+            patch.object(services, "fetch_legacy_support_user_by_email", return_value={"has_support_access": True}) as staff_lookup,
+            patch.object(services, "search_local_kbc_learners", return_value=[]),
+            patch.object(services, "fetch_legacy_learners_by_search", return_value=[]),
+            patch.object(services, "fetch_local_learner_by_id", return_value=target_learner),
+        ):
+            response = services.get_verify_email_response({"email": email})
+            search_result = services.search_kbc_learners("learner", requester_email=email)
+            selected_learner = services.resolve_submitted_for_learner(
+                12,
+                requester_role="user",
+                requester_source="lms_learners",
+                requester_email=email,
+            )
+
+        self.assertEqual(response["requesterRole"], "user")
+        self.assertEqual(response["requesterSource"], "lms_learners")
+        self.assertTrue(response["canSubmitForLearner"])
+        self.assertEqual(search_result, {"learners": []})
+        self.assertEqual(selected_learner, target_learner)
+        staff_lookup.assert_called_with(email)
 
     @override_settings(SUPPORT_COACH_ACCESS_GROUPS=["coach access", "call centre coach access"])
     def test_verify_email_response_recognizes_call_centre_coach_access_for_lms_learner(self):
@@ -451,6 +492,7 @@ class LearnerLookupTests(SimpleTestCase):
                 "exists": True,
                 "requesterRole": "coach",
                 "requesterSource": "support_portal_requester",
+                "canSubmitForLearner": True,
                 "learner": {
                     "id": None,
                     "fullName": "Coach One",
@@ -7384,6 +7426,31 @@ class AdminTicketListPrefilterTests(SimpleTestCase):
         self.assertIn("NOT (", sql)
         self.assertIn("LOWER(TRIM(COALESCE(t.technical_subcategory, ''))) = 'coverage'", sql)
         self.assertIn(services.STATUS_REASON_QUICK_TICKET, params[0])
+
+    def test_booking_filter_includes_active_session_requests_after_ticket_status_changes(self):
+        self.assertEqual(
+            services.normalize_admin_ticket_list_params({"dashboardFilter": "booking"})["dashboardFilter"],
+            "booking",
+        )
+        self.assertTrue(services.admin_ticket_matches_dashboard_filter(
+            {"status": "Closed", "status_reason": "Closed via Agent", "has_booking": True}, "booking"
+        ))
+        self.assertFalse(services.admin_ticket_matches_dashboard_filter(
+            {"status": "Pending", "status_reason": services.STATUS_REASON_AWAITING_MEETING, "has_booking": False}, "booking"
+        ))
+
+        with patch.object(services, "run_query", return_value=[]) as run_query:
+            services.fetch_admin_ticket_rows({"dashboardFilter": "booking"})
+
+        sql = run_query.call_args.args[0]
+        self.assertIn("booking_request.status IN ('requested', 'scheduled')", sql)
+        self.assertIn("AS has_booking", sql)
+        self.assertIn("booking_request.ticket_id = t.id", sql)
+
+    def test_booking_metric_uses_the_same_session_request_filter(self):
+        sql = services.build_admin_ticket_metric_count_sql("")
+        self.assertIn("booking_request.status IN ('requested', 'scheduled')", sql)
+        self.assertIn("AS booking", sql)
 
     def test_team_filter_uses_final_routing_policy_for_coverage_tickets(self):
         ticket = {

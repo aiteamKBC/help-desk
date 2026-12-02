@@ -99,6 +99,7 @@ const EmailVerification = () => {
     learnerName: string;
     requesterRole: RequesterRole;
     requesterSource: RequesterSource;
+    canSubmitForLearner: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -122,6 +123,7 @@ const EmailVerification = () => {
     learnerName: string,
     requesterRole: RequesterRole,
     requesterSource: RequesterSource,
+    canSubmitForLearner: boolean,
   ) => {
     setTicket({
       id: "",
@@ -129,6 +131,7 @@ const EmailVerification = () => {
       email: trimmedEmail,
       requesterRole,
       requesterSource,
+      canSubmitForLearner,
       category: "",
       technicalSubcategory: "",
       subject: "",
@@ -159,15 +162,17 @@ const EmailVerification = () => {
     learnerName: string,
     requesterRole: RequesterRole,
     requesterSource: RequesterSource,
+    canSubmitForLearner: boolean,
   ) => {
     setEmail(trimmedEmail);
-    setRequesterProfile({ learnerName, requesterRole, requesterSource });
+    setRequesterProfile({ learnerName, requesterRole, requesterSource, canSubmitForLearner });
     setTicket({
       id: "",
       learnerName,
       email: trimmedEmail,
       requesterRole,
       requesterSource,
+      canSubmitForLearner,
       category: "",
       technicalSubcategory: "",
       subject: "",
@@ -204,6 +209,7 @@ const EmailVerification = () => {
             message?: string;
             requesterRole?: RequesterRole;
             requesterSource?: RequesterSource;
+            canSubmitForLearner?: boolean;
             learner?: { fullName?: string; email?: string };
             ticket?: {
               id: string;
@@ -237,6 +243,7 @@ const EmailVerification = () => {
         const learnerName = payload?.learner?.fullName || "";
         const requesterRole = payload?.requesterRole || restoredTicket?.requesterRole || "user";
         const requesterSource = payload?.requesterSource || restoredTicket?.requesterSource || "";
+        const canSubmitForLearner = Boolean(payload?.canSubmitForLearner);
         const resolvedEmail = (payload?.learner?.email || emailFallback).trim().toLowerCase();
 
         await showRequesterDashboard(
@@ -244,6 +251,7 @@ const EmailVerification = () => {
           learnerName,
           requesterRole,
           requesterSource,
+          canSubmitForLearner,
         );
         return;
       }
@@ -395,6 +403,7 @@ const EmailVerification = () => {
                 requesterProfile?.learnerName || "",
                 requesterProfile?.requesterRole || "user",
                 requesterProfile?.requesterSource || "",
+                requesterProfile?.canSubmitForLearner || false,
               )}
             >
               Start New Ticket

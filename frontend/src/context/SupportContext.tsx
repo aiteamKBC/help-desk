@@ -93,6 +93,7 @@ export interface Ticket {
   email: string;
   requesterRole: RequesterRole;
   requesterSource: RequesterSource;
+  canSubmitForLearner?: boolean;
   category: Category;
   technicalSubcategory: TechnicalSubcategory;
   subject: string;
@@ -133,6 +134,7 @@ const defaultTicket: Ticket = {
   email: "",
   requesterRole: "user",
   requesterSource: "",
+  canSubmitForLearner: false,
   category: "",
   technicalSubcategory: "",
   subject: "",
@@ -313,6 +315,7 @@ function normalizeTicketState(ticket?: Partial<Ticket> | null): Ticket {
     ...nextTicket,
     requesterRole: normalizeRequesterRole(nextTicket.requesterRole),
     requesterSource: normalizeRequesterSource(nextTicket.requesterSource),
+    canSubmitForLearner: Boolean(nextTicket.canSubmitForLearner),
     learnerName: normalizeString(nextTicket.learnerName),
     email: normalizeString(nextTicket.email),
     category: normalizeCategory(nextTicket.category),
@@ -359,6 +362,7 @@ function buildPersistedTicket(ticket: Ticket): Partial<Ticket> | null {
     email: ticket.email,
     requesterRole: ticket.requesterRole,
     requesterSource: ticket.requesterSource,
+    canSubmitForLearner: ticket.canSubmitForLearner,
     category: ticket.category,
     technicalSubcategory: ticket.technicalSubcategory,
     subject: ticket.subject,

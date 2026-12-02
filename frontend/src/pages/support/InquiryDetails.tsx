@@ -205,7 +205,11 @@ const InquiryDetails = () => {
   const coverageSessionDateRequestRef = useRef(0);
   const isLearnerSource = ticket.requesterSource === "kbc_users_data" || ticket.requesterSource === "lms_learners";
   const canUseCoverage = !isLearnerSource;
-  const canSubmitForLearner = !isLearnerSource || ticket.requesterRole === "coach" || ticket.requesterRole === "tutor" || ticket.requesterRole === "employer";
+  const canSubmitForLearner = Boolean(ticket.canSubmitForLearner)
+    || !isLearnerSource
+    || ticket.requesterRole === "coach"
+    || ticket.requesterRole === "tutor"
+    || ticket.requesterRole === "employer";
   // Coverage stays staff-only (it is a tutor-coverage workflow). Tech team
   // ("AI Team") IS offered to learners now, but as a plain route to the Ai Team
   // queue -- the person-contact fields below are hidden for learner sources.

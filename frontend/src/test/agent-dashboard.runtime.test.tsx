@@ -388,6 +388,7 @@ const dashboardPayload = {
 };
 
 type RuntimeDashboardTicket = (typeof dashboardPayload.tickets.tickets)[number] & {
+  hasBooking?: boolean;
   ticketState?: {
     dashboardBucket?: string;
     ticketType?: string;
@@ -418,6 +419,7 @@ function buildDashboardMetricsPayload(tickets: RuntimeDashboardTicket[] = dashbo
       slaBreached: activeTickets.filter((ticket) => ticket.slaStatus === "Breached").length,
       coverage: activeTickets.filter(isRuntimeCoverageTicket).length,
       quickResolution: activeTickets.filter(isRuntimeQuickTicket).length,
+      booking: activeTickets.filter((ticket) => ticket.hasBooking).length,
       sections: {
         coverage: activeTickets.filter(isRuntimeCoverageTicket).length,
         learningPlanOther: activeTickets.filter((ticket) => ticket.assignedTeam === "Learning Plan Team" && !isRuntimeCoverageTicket(ticket)).length,
@@ -1218,6 +1220,42 @@ describe("AgentDashboard runtime", () => {
     expect(within(adminPanel).getByText("KBC-000001")).toBeInTheDocument();
     expect(within(adminPanel).getByText("KBC-000002")).toBeInTheDocument();
     expect(within(adminPanel).getByText("KBC-000003")).toBeInTheDocument();
+  });
+
+  it("filters the admin ticket table to booking tickets", async () => {
+    const originalFetch = globalThis.fetch;
+    const bookingTicket = { ...dashboardPayload.tickets.tickets[0], hasBooking: true };
+    const tickets = [bookingTicket, ...dashboardPayload.tickets.tickets.slice(1)];
+    const requestedFilters: string[] = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/admin/tickets/metrics")) {
+        return new Response(JSON.stringify(buildDashboardMetricsPayload(tickets)), { status: 200 });
+      }
+      if (url.includes("/api/admin/tickets") && !url.includes("/api/admin/tickets/")) {
+        const filter = new URL(url, "http://localhost").searchParams.get("dashboardFilter") || "all";
+        requestedFilters.push(filter);
+        const responseTickets = filter === "booking" ? [bookingTicket] : tickets;
+        return new Response(JSON.stringify({
+          tickets: responseTickets,
+          pagination: {
+            page: 1, pageSize: 50, total: responseTickets.length, totalPages: 1,
+            hasNext: false, hasPrevious: false, isPaginated: true,
+          },
+        }), { status: 200 });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    render(<MemoryRouter initialEntries={["/admin?view=adminDashboard"]}><AgentDashboard /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: /Booking Tickets/i }));
+
+    await waitFor(() => expect(requestedFilters).toContain("booking"));
+    const adminPanel = await screen.findByRole("tabpanel");
+    expect(within(adminPanel).getByRole("heading", { name: "Booking Tickets" })).toBeInTheDocument();
+    expect(within(adminPanel).getByText("KBC-000001")).toBeInTheDocument();
+    expect(within(adminPanel).queryByText("KBC-000002")).not.toBeInTheDocument();
   });
 
   it("shows learning plan transfer alerts in the admin notifications panel", async () => {

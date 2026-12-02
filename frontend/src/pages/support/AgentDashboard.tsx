@@ -320,6 +320,7 @@ interface TicketSummary {
   statusReason: string;
   ticketState?: TicketState;
   isQuickTicket?: boolean;
+  hasBooking?: boolean;
   assignedAgentId: number | null;
   assignedAgentName: string;
   assignedAgentUsername: string;
@@ -629,6 +630,7 @@ interface DashboardTicketMetrics {
   slaBreached: number;
   coverage: number;
   quickResolution: number;
+  booking: number;
   sections: DashboardTicketSectionMetrics;
 }
 
@@ -993,7 +995,7 @@ type AdminConsoleStatus = (typeof adminConsoleStatuses)[number];
 type AdminSelectableConsoleStatus = (typeof adminSelectableConsoleStatuses)[number];
 type DocumentationWorkflowStatus = (typeof documentationWorkflowStatuses)[number];
 type DocumentationIssuesAddressed = "yes" | "no" | "";
-type DashboardTicketFilter = "all" | "open" | "pending" | "closed" | "slaBreached" | "quickResolution" | "escalation" | "coverage";
+type DashboardTicketFilter = "all" | "open" | "pending" | "closed" | "slaBreached" | "quickResolution" | "booking" | "escalation" | "coverage";
 type AdminTicketDashboardFilterParam = DashboardTicketFilter | "learningPlanOther";
 type DashboardSortOrder = "newest" | "oldest" | "priorityDesc" | "priorityAsc";
 type DashboardAssignedFilter = "all" | "me" | "unassigned" | `agent:${number}`;
@@ -2993,7 +2995,7 @@ const AgentDashboard = () => {
       return;
     }
 
-    if (dashboardTicketFilter === "quickResolution" || dashboardTicketFilter === "escalation" || dashboardTicketFilter === "coverage") {
+    if (dashboardTicketFilter === "quickResolution" || dashboardTicketFilter === "booking" || dashboardTicketFilter === "escalation" || dashboardTicketFilter === "coverage") {
       setDashboardTicketFilter("all");
     }
   }, [dashboardTicketFilter, isCoverageDashboardView]);
@@ -3510,6 +3512,7 @@ const AgentDashboard = () => {
     slaBreached: dashboardAssignmentScopedTickets.filter((ticket) => ticket.slaStatus === "Breached").length,
     coverage: dashboardAssignmentScopedTickets.filter((ticket) => isCoverageTicket(ticket)).length,
     quickResolution: quickResolutionTickets.length,
+    booking: dashboardAssignmentScopedTickets.filter(isDashboardBookingTicket).length,
     sections: {
       coverage: learningPlanCoverageAssignmentScopedTickets.length,
       learningPlanOther: learningPlanOtherAssignmentScopedTickets.length,
@@ -3543,6 +3546,13 @@ const AgentDashboard = () => {
       icon: Clock,
       color: "text-warning bg-warning/10",
       filter: "pending" as const,
+    },
+    {
+      label: "Booking Tickets",
+      value: dashboardMetrics.booking,
+      icon: CalendarDays,
+      color: "text-primary bg-primary/10",
+      filter: "booking" as const,
     },
     {
       label: "Escalation Tickets",
@@ -18007,6 +18017,10 @@ function filterDashboardTickets(tickets: TicketSummary[], filter: DashboardTicke
     return tickets.filter(isDashboardQuickResolutionTicket);
   }
 
+  if (filter === "booking") {
+    return tickets.filter(isDashboardBookingTicket);
+  }
+
   return tickets;
 }
 
@@ -18087,6 +18101,7 @@ function getDashboardTableTitle(filter: DashboardTicketFilter) {
   if (filter === "slaBreached") return "SLA Breaches";
   if (filter === "coverage") return "Coverage Tickets";
   if (filter === "quickResolution") return "Quick Tickets";
+  if (filter === "booking") return "Booking Tickets";
   return "Recent Tickets";
 }
 
@@ -18118,6 +18133,12 @@ function getDashboardTableCountLabel(
     return hasAssignedFilter
       ? `${visibleCount} quick ticket${visibleCount === 1 ? "" : "s"} for ${assignedFilterLabel}`
       : `${visibleCount} quick ticket${visibleCount === 1 ? "" : "s"}`;
+  }
+
+  if (filter === "booking") {
+    return hasAssignedFilter
+      ? `${visibleCount} booking ticket${visibleCount === 1 ? "" : "s"} for ${assignedFilterLabel}`
+      : `${visibleCount} booking ticket${visibleCount === 1 ? "" : "s"}`;
   }
 
   if (filter === "coverage") {
@@ -18167,6 +18188,7 @@ function getDashboardEmptyMessage(filter: DashboardTicketFilter) {
   if (filter === "slaBreached") return "No SLA breaches are currently available.";
   if (filter === "coverage") return "No coverage tickets are currently available.";
   if (filter === "quickResolution") return "No quick tickets are currently available.";
+  if (filter === "booking") return "No booking tickets are currently available.";
   return "No tickets have been created yet.";
 }
 
@@ -18225,6 +18247,7 @@ function getDashboardAssignedFilterEmptyMessage(
   if (filter === "slaBreached") return `No SLA breaches are currently assigned to ${targetLabel}.`;
   if (filter === "coverage") return `No coverage tickets are currently assigned to ${targetLabel}.`;
   if (filter === "quickResolution") return `No quick tickets are currently assigned to ${targetLabel}.`;
+  if (filter === "booking") return `No booking tickets are currently assigned to ${targetLabel}.`;
   return `No tickets are currently assigned to ${targetLabel}.`;
 }
 
@@ -18242,6 +18265,12 @@ function isDashboardQuickResolutionTicket(
   ticket: Pick<TicketSummary, "statusReason" | "technicalSubcategory" | "isQuickTicket"> & Partial<Pick<TicketSummary, "ticketState">>,
 ) {
   return isQuickResolutionTicket(ticket) && !isCoverageTicket(ticket);
+}
+
+function isDashboardBookingTicket(
+  ticket: Pick<TicketSummary, "hasBooking">,
+) {
+  return Boolean(ticket.hasBooking);
 }
 
 function canShowTicketConversation(

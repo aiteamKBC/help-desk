@@ -48,13 +48,14 @@ interface TicketListItem {
   updatedAt: string;
 }
 
-function buildRestoredTicket(restoredTicket: RestoredTicketPayload, learnerNameFallback: string): Ticket {
+function buildRestoredTicket(restoredTicket: RestoredTicketPayload, learnerNameFallback: string, canSubmitForLearner: boolean): Ticket {
   return {
     id: restoredTicket.id,
     learnerName: restoredTicket.learnerName || learnerNameFallback,
     email: restoredTicket.email,
     requesterRole: restoredTicket.requesterRole || "user",
     requesterSource: restoredTicket.requesterSource || "",
+    canSubmitForLearner,
     category: restoredTicket.category,
     technicalSubcategory: restoredTicket.technicalSubcategory,
     subject: restoredTicket.subject || "",
@@ -110,14 +111,14 @@ const MyTickets = () => {
         body: JSON.stringify({ email: ticket.email }),
       });
       const payload = (await response.json().catch(() => null)) as
-        | { message?: string; learner?: { fullName?: string }; tickets?: RestoredTicketPayload[] }
+        | { message?: string; learner?: { fullName?: string }; canSubmitForLearner?: boolean; tickets?: RestoredTicketPayload[] }
         | null;
 
       if (!response.ok) throw new Error(payload?.message || "We could not load your tickets right now.");
 
       const learnerName = payload?.learner?.fullName || ticket.learnerName;
       return (payload?.tickets || []).map((restoredTicket) => ({
-        ticket: buildRestoredTicket(restoredTicket, learnerName),
+        ticket: buildRestoredTicket(restoredTicket, learnerName, Boolean(payload?.canSubmitForLearner)),
         bookingSummary: toBookingSummary(restoredTicket.bookingSummary),
         assignedAgentName: restoredTicket.assignedAgentName || "Unassigned",
         updatedAt: restoredTicket.updatedAt || restoredTicket.createdAt,

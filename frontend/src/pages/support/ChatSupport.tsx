@@ -1354,6 +1354,7 @@ const ChatSupport = () => {
       email: ticket.email,
       requesterRole: ticket.requesterRole,
       requesterSource: ticket.requesterSource,
+      canSubmitForLearner: ticket.canSubmitForLearner,
       category: "",
       technicalSubcategory: "",
       subject: "",

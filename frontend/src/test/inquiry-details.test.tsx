@@ -269,6 +269,31 @@ describe("InquiryDetails", () => {
     expect(screen.getByText("Enrolment Team")).toBeInTheDocument();
     expect(screen.getByText("Operation Team")).toBeInTheDocument();
     expect(screen.getByText("Quality team")).toBeInTheDocument();
+    expect(screen.queryByText("For a learner")).not.toBeInTheDocument();
+  });
+
+  it("shows For a learner to staff with an LMS learner record when the API grants access", () => {
+    window.localStorage.setItem(
+      supportStorageKey,
+      JSON.stringify({
+        ticket: {
+          email: "staff@example.com",
+          requesterRole: "user",
+          requesterSource: "lms_learners",
+          canSubmitForLearner: true,
+        },
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/support/inquiry"]}>
+        <SupportProvider>
+          <InquiryDetails />
+        </SupportProvider>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText("For a learner")).toBeInTheDocument();
   });
 
   it("shows submitted tickets in read-only inquiry review mode", () => {
