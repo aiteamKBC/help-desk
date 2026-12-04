@@ -1,0 +1,163 @@
+import base64
+import json
+from contextlib import nullcontext
+from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import MagicMock, patch
+
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import RequestFactory, SimpleTestCase, override_settings
+
+from support_portal import graph_mail, services, views
+
+
+class ClosureEmailImageTests(SimpleTestCase):
+    def test_closing_ticket_stores_and_queues_selected_image(self):
+        ticket = {
+            "id": 17, "public_id": "KBC-000017", "learner_id": 44,
+            "category": "Technical", "technical_subcategory": "Aptem", "inquiry": "Help needed",
+            "status": "Pending", "status_reason": services.STATUS_REASON_QUICK_TICKET,
+            "priority": "Normal", "assigned_agent_id": None, "assigned_team": "Support Desk",
+            "sla_status": "On Track", "metadata": {}, "is_archived": False,
+            "created_at": datetime.now(timezone.utc), "closed_at": None,
+            "conversation_id": None, "conversation_metadata": {},
+            "learner_name": "Omar Badr", "learner_email": "omar@example.com",
+            "assigned_agent_username": None, "assigned_agent_name": None,
+        }
+        image = SimpleUploadedFile("steps.png", b"\x89PNG\r\n\x1a\nimage", content_type="image/png")
+        stored_image = {"name": "steps.png", "mimeType": "image/png", "size": image.size, "storageKey": "KBC-000017/steps.png"}
+        inserted_image = {**stored_image, "attachmentId": 55}
+        detail = {"ticket": {"id": "KBC-000017", "status": "Closed"}}
+        cursor = MagicMock()
+        mock_connection = MagicMock()
+        mock_connection.cursor.return_value.__enter__.return_value = cursor
+
+        with (
+            patch.object(services.transaction, "atomic", return_value=nullcontext()),
+            patch.object(services, "run_query_one", return_value=ticket),
+            patch.object(services, "apply_ticket_sla_policy"),
+            patch.object(services, "require_actor_can_access_admin_ticket"),
+            patch.object(services, "resolve_next_sla_state", return_value=("On Track", False, None)),
+            patch.object(services, "connection", mock_connection),
+            patch.object(services, "insert_history_event"),
+            patch.object(services, "get_latest_ticket_escalation_notification", return_value=None),
+            patch.object(services, "fetch_admin_ticket_detail", return_value=detail),
+            patch.object(services, "store_uploaded_ticket_attachment", return_value=stored_image) as store,
+            patch.object(services, "insert_ticket_attachment_rows", return_value=[inserted_image]) as insert,
+            patch.object(services, "queue_submitted_for_learner_notification"),
+            patch.object(services, "queue_quick_ticket_closed_notification") as queue,
+        ):
+            result = services.update_admin_ticket(
+                "KBC-000017",
+                {"status": "Closed", "note": "Resolved", "closureNotification": {
+                    "send": True, "subject": "Fixed", "message": "See attached",
+                }},
+                closure_images=[image],
+            )
+
+        self.assertEqual(result, detail)
+        store.assert_called_once_with("KBC-000017", image)
+        self.assertEqual(insert.call_args.kwargs["metadata_overrides"], {"source": "closure_email"})
+        self.assertEqual(queue.call_args.kwargs["attachments"], [inserted_image])
+        self.assertEqual(queue.call_args.kwargs["closure_email"]["attachments"][0]["name"], "steps.png")
+
+    def test_multipart_ticket_update_keeps_image_separate_from_documentation(self):
+        image = SimpleUploadedFile("steps.png", b"\x89PNG\r\n\x1a\nimage", content_type="image/png")
+        request = RequestFactory().post(
+            "/api/admin/tickets/KBC-000001",
+            {"status": "Closed", "closureNotification": json.dumps({"send": True, "message": "Fixed"}), "closureImage": image},
+        )
+
+        payload, documentation_files, closure_images = views.parse_admin_ticket_update_request(request)
+
+        self.assertEqual(payload["closureNotification"]["message"], "Fixed")
+        self.assertEqual(documentation_files, [])
+        self.assertEqual(closure_images[0].name, "steps.png")
+
+    def test_image_validation_checks_file_contents_and_size(self):
+        valid = SimpleUploadedFile("steps.png", b"\x89PNG\r\n\x1a\nimage", content_type="image/png")
+        services.validate_closure_email_image(valid)
+        self.assertEqual(valid.read(8), b"\x89PNG\r\n\x1a\n")
+
+        invalid = SimpleUploadedFile("steps.png", b"not an image", content_type="image/png")
+        with self.assertRaisesMessage(services.ApiError, "Choose a valid PNG, JPEG, WebP, or GIF image."):
+            services.validate_closure_email_image(invalid)
+
+        oversized = SimpleUploadedFile("steps.png", b"x" * services.CLOSURE_EMAIL_IMAGE_MAX_BYTES, content_type="image/png")
+        with self.assertRaisesMessage(services.ApiError, "Choose an image smaller than 3 MB."):
+            services.validate_closure_email_image(oversized)
+
+    def test_closed_notification_passes_image_to_delivery(self):
+        ticket = {"id": 1, "public_id": "KBC-000001", "learner_name": "Ayman", "learner_email": "ayman@example.com", "status": "Closed"}
+        image = {"name": "steps.png", "mimeType": "image/png", "size": 12, "storageKey": "KBC-000001/steps.png"}
+
+        with patch.object(services, "queue_support_notification_delivery") as queue:
+            services.queue_quick_ticket_closed_notification(
+                ticket, status="Closed", status_reason="Closed via Agent",
+                closure_email={"id": "reply-1", "subject": "Fixed", "message": "See attached", "attachments": [{"name": "steps.png"}]},
+                attachments=[image],
+            )
+
+        self.assertEqual(queue.call_args.kwargs["attachments"], [image])
+        self.assertEqual(queue.call_args.kwargs["payload"]["closureEmail"]["attachments"], [{"name": "steps.png"}])
+
+    def test_graph_mail_sends_image_as_attachment(self):
+        payload = {
+            "event": "quick_ticket_closed",
+            "recipients": ["ayman@example.com"],
+            "ticket": {"id": "KBC-000001", "status": "Closed"},
+            "requester": {"name": "Ayman"},
+            "closureEmail": {"subject": "Fixed", "message": "See attached"},
+        }
+        with TemporaryDirectory() as temporary_dir:
+            path = Path(temporary_dir) / "steps.png"
+            path.write_bytes(b"image bytes")
+            with (
+                patch.object(services, "resolve_support_attachment_path", return_value=path),
+                patch.object(graph_mail, "send_graph_mail", return_value={"delivered": True}) as send,
+            ):
+                result = graph_mail.send_notification_via_graph(payload, attachments=[{
+                    "storageKey": "KBC-000001/steps.png", "name": "steps.png", "mimeType": "image/png",
+                }])
+
+        self.assertTrue(result["delivered"])
+        attachment = send.call_args.kwargs["attachments"][0]
+        self.assertEqual(attachment["name"], "steps.png")
+        self.assertEqual(base64.b64decode(attachment["contentBytes"]), b"image bytes")
+
+    @override_settings(
+        AZURE_MAIL_TENANT_ID="tenant", AZURE_MAIL_CLIENT_ID="client",
+        AZURE_MAIL_CLIENT_SECRET="secret", AZURE_MAIL_SENDER="support@example.com",
+    )
+    def test_graph_request_contains_image_bytes(self):
+        attachment = {
+            "@odata.type": "#microsoft.graph.fileAttachment",
+            "name": "steps.png", "contentType": "image/png",
+            "contentBytes": base64.b64encode(b"image bytes").decode("ascii"),
+        }
+        with (
+            patch.object(graph_mail, "_get_token", return_value="token"),
+            patch.object(graph_mail, "_post", return_value=(202, "")) as post,
+        ):
+            result = graph_mail.send_graph_mail(
+                to=["ayman@example.com"], subject="Fixed", html="<p>See attached</p>",
+                attachments=[attachment],
+            )
+
+        self.assertTrue(result["delivered"])
+        request = json.loads(post.call_args.kwargs["data"])
+        self.assertEqual(request["message"]["attachments"], [attachment])
+
+    def test_missing_image_prevents_email_without_attachment(self):
+        payload = {"event": services.SUPPORT_NOTIFICATION_EVENT_QUICK_TICKET_CLOSED}
+        with TemporaryDirectory() as temporary_dir:
+            with (
+                patch.object(services, "resolve_support_attachment_path", return_value=Path(temporary_dir) / "missing.png"),
+                patch.object(services, "send_webhook_with_optional_attachments") as send,
+            ):
+                result = services.send_support_notification_webhook(payload, attachments=[{"storageKey": "missing-image.png"}])
+
+        self.assertFalse(result["delivered"])
+        self.assertEqual(result["response"], "attachment_unavailable")
+        send.assert_not_called()

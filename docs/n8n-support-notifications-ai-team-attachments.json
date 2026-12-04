@@ -19,7 +19,7 @@
       },
       {
         "parameters": {
-          "jsCode": "const input = $input.first();\nconst inputJson = input.json || {};\nconst binary = input.binary || {};\n\nlet payloadCandidate = inputJson.body ?? inputJson;\nlet payload = payloadCandidate;\n\nif (binary.body) {\n  const buffer = await this.helpers.getBinaryDataBuffer(0, 'body');\n  payloadCandidate = buffer.toString('utf8');\n}\n\nif (payloadCandidate && typeof payloadCandidate === 'object' && !Array.isArray(payloadCandidate) && Object.prototype.hasOwnProperty.call(payloadCandidate, 'body')) {\n  payloadCandidate = payloadCandidate.body;\n}\n\nif (typeof payloadCandidate === 'string') {\n  try {\n    payload = JSON.parse(payloadCandidate);\n  } catch (error) {\n    payload = { body: payloadCandidate };\n  }\n} else {\n  payload = payloadCandidate;\n}\n\nif (!payload || typeof payload !== 'object' || Array.isArray(payload)) {\n  payload = { body: payloadCandidate };\n}\n\nfunction escapeHtml(value) {\n  return String(value ?? '')\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;')\n    .replace(/\"/g, '&quot;')\n    .replace(/'/g, '&#039;');\n}\n\nfunction formatBytes(value) {\n  const size = Number(value || 0);\n  if (!Number.isFinite(size) || size <= 0) return '';\n  if (size < 1024) return `${size} B`;\n  if (size < 1024 * 1024) return `${Math.round(size / 1024)} KB`;\n  return `${(size / 1024 / 1024).toFixed(1)} MB`;\n}\n\nconst attachmentProperties = Object.keys(binary)\n  .filter((key) => key !== 'body' && /^file_\\d+$/.test(key))\n  .sort((left, right) => Number(left.replace('file_', '')) - Number(right.replace('file_', '')));\n\nconst evidenceFiles = Array.isArray(payload.evidence?.files) ? payload.evidence.files : [];\nconst evidenceHtml = evidenceFiles.length\n  ? `<div style='font-size:15px;line-height:1.7;margin-top:10px;'>`\n    + `<strong>Evidence</strong><br>`\n    + `${evidenceFiles.length} file(s) attached to this email.`\n    + evidenceFiles.map((file) => {\n      const name = escapeHtml(file.name || 'attachment');\n      const sizeLabel = formatBytes(file.size);\n      const label = `${name}${sizeLabel ? ` (${escapeHtml(sizeLabel)})` : ''}`;\n      if (file.downloadUrl) {\n        return `<div style='margin-top:6px;'><a href='${escapeHtml(file.downloadUrl)}' style='color:#4f46e5;text-decoration:underline;font-weight:700;'>Open ${label}</a></div>`;\n      }\n      return `<div style='margin-top:6px;color:#374151;'>${label}</div>`;\n    }).join('')\n    + `<div style='font-size:12px;color:#6b7280;margin-top:6px;'>You can also open the Gmail attachment shown above or below this message.</div>`\n    + `</div>`\n  : '';\n\nreturn [\n  {\n    json: {\n      ...payload,\n      attachmentProperties: attachmentProperties.join(','),\n      hasAttachments: attachmentProperties.length > 0,\n      evidenceHtml,\n    },\n    binary,\n  },\n];\n"
+          "jsCode": "const input = $input.first();\nconst inputJson = input.json || {};\nconst binary = input.binary || {};\n\nlet payloadCandidate = inputJson.body ?? inputJson;\nlet payload = payloadCandidate;\n\nif (binary.body) {\n  const buffer = await this.helpers.getBinaryDataBuffer(0, 'body');\n  payloadCandidate = buffer.toString('utf8');\n}\n\nif (payloadCandidate && typeof payloadCandidate === 'object' && !Array.isArray(payloadCandidate) && Object.prototype.hasOwnProperty.call(payloadCandidate, 'body')) {\n  payloadCandidate = payloadCandidate.body;\n}\n\nif (typeof payloadCandidate === 'string') {\n  try {\n    payload = JSON.parse(payloadCandidate);\n  } catch (error) {\n    payload = { body: payloadCandidate };\n  }\n} else {\n  payload = payloadCandidate;\n}\n\nif (!payload || typeof payload !== 'object' || Array.isArray(payload)) {\n  payload = { body: payloadCandidate };\n}\n\nfunction escapeHtml(value) {\n  return String(value ?? '')\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;')\n    .replace(/\"/g, '&quot;')\n    .replace(/'/g, '&#039;');\n}\n\nfunction formatBytes(value) {\n  const size = Number(value || 0);\n  if (!Number.isFinite(size) || size <= 0) return '';\n  if (size < 1024) return `${size} B`;\n  if (size < 1024 * 1024) return `${Math.round(size / 1024)} KB`;\n  return `${(size / 1024 / 1024).toFixed(1)} MB`;\n}\n\nconst attachmentProperties = Object.keys(binary)\n  .filter((key) => key !== 'body' && /^file_\\d+$/.test(key))\n  .sort((left, right) => Number(left.replace('file_', '')) - Number(right.replace('file_', '')));\n\nconst evidenceFiles = Array.isArray(payload.evidence?.files) ? payload.evidence.files : [];\nconst evidenceHtml = evidenceFiles.length\n  ? `<div style='font-size:15px;line-height:1.7;margin-top:10px;'>`\n    + `<strong>Evidence</strong><br>`\n    + `${evidenceFiles.length} file(s) attached to this email.`\n    + evidenceFiles.map((file) => {\n      const name = escapeHtml(file.name || 'attachment');\n      const sizeLabel = formatBytes(file.size);\n      const label = `${name}${sizeLabel ? ` (${escapeHtml(sizeLabel)})` : ''}`;\n      if (file.downloadUrl) {\n        return `<div style='margin-top:6px;'><a href='${escapeHtml(file.downloadUrl)}' style='color:#4f46e5;text-decoration:underline;font-weight:700;'>Open ${label}</a></div>`;\n      }\n      return `<div style='margin-top:6px;color:#374151;'>${label}</div>`;\n    }).join('')\n    + `<div style='font-size:12px;color:#6b7280;margin-top:6px;'>You can also open the Gmail attachment shown above or below this message.</div>`\n    + `</div>`\n  : '';\n\nreturn [\n  {\n    json: {\n      ...payload,\n      attachmentProperties: attachmentProperties.join(','),\n      hasAttachments: attachmentProperties.length > 0,\n      evidenceHtml,\n      closureMessageHtml: escapeHtml(payload.closureEmail?.message || '').replace(/\\r?\\n/g, '<br>'),\n    },\n    binary,\n  },\n];\n"
         },
         "type": "n8n-nodes-base.code",
         "typeVersion": 2,
@@ -266,15 +266,15 @@
       {
         "parameters": {
           "sendTo": "={{ $node[\"Normalize Payload1\"].json.requester.email }}",
-          "subject": "=Support ticket {{ $node[\"Normalize Payload1\"].json.ticket.id }} closed",
-          "message": "=<div style=\"margin:0;padding:0;background:#f4f6fb;font-family:Georgia,'Times New Roman',serif;color:#111827;\"><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"background:#f4f6fb;margin:0;padding:28px 0;\"><tr><td align=\"center\" style=\"padding:0 16px;\"><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"max-width:640px;background:#ffffff;border:1px solid #dedede;border-radius:8px;overflow:hidden;\"><tr><td style=\"background:#17172b;color:#ffffff;padding:24px 28px;\"><div style=\"font-size:13px;letter-spacing:1.3px;text-transform:uppercase;font-weight:700;color:#dbe7ff;\">Kent Business College</div><div style=\"font-size:22px;font-weight:700;margin-top:8px;\">Support Ticket Closed</div></td></tr><tr><td style=\"padding:26px 28px 30px;\"><p style=\"margin:0 0 14px;font-size:16px;line-height:1.6;\">Dear <strong>{{ $node[\"Normalize Payload1\"].json.requester.name || \"there\" }}</strong>,</p><p style=\"margin:0 0 22px;font-size:15px;line-height:1.7;\">Your support ticket has now been closed. If you still need help, please submit a new support request through the support portal.</p><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"background:#f8f9fc;border-left:4px solid #2f855a;border-radius:4px;margin:0 0 22px;\"><tr><td style=\"padding:16px 18px;\"><div style=\"font-size:15px;line-height:1.7;\"><strong>Ticket ID</strong><br>{{ $node[\"Normalize Payload1\"].json.ticket.id }}</div><div style=\"font-size:15px;line-height:1.7;margin-top:10px;\"><strong>Subject</strong><br>{{ $node[\"Normalize Payload1\"].json.ticket.subject || \"-\" }}</div><div style=\"font-size:15px;line-height:1.7;margin-top:10px;\"><strong>Status</strong><br>Closed</div></td></tr></table><p style=\"margin:0;font-size:15px;line-height:1.6;\">Kind regards,<br><strong>Kent Business College Support</strong></p></td></tr></table></td></tr></table></div>",
+          "subject": "={{ $json.closureEmail?.subject || ('Support ticket ' + $json.ticket.id + ' closed') }}",
+          "message": "=<div style=\"margin:0;padding:0;background:#f4f6fb;font-family:Georgia,'Times New Roman',serif;color:#111827;\"><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"background:#f4f6fb;margin:0;padding:28px 0;\"><tr><td align=\"center\" style=\"padding:0 16px;\"><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"max-width:640px;background:#ffffff;border:1px solid #dedede;border-radius:8px;overflow:hidden;\"><tr><td style=\"background:#17172b;color:#ffffff;padding:24px 28px;\"><div style=\"font-size:13px;letter-spacing:1.3px;text-transform:uppercase;font-weight:700;color:#dbe7ff;\">Kent Business College</div><div style=\"font-size:22px;font-weight:700;margin-top:8px;\">Support Ticket Closed</div></td></tr><tr><td style=\"padding:26px 28px 30px;\"><p style=\"margin:0 0 14px;font-size:16px;line-height:1.6;\">Dear <strong>{{ $node[\"Normalize Payload1\"].json.requester.name || \"there\" }}</strong>,</p><p style=\"margin:0 0 22px;font-size:15px;line-height:1.7;\">{{ $json.closureMessageHtml || \"Your support ticket has now been closed. If you still need help, please submit a new support request through the support portal.\" }}</p><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"background:#f8f9fc;border-left:4px solid #2f855a;border-radius:4px;margin:0 0 22px;\"><tr><td style=\"padding:16px 18px;\"><div style=\"font-size:15px;line-height:1.7;\"><strong>Ticket ID</strong><br>{{ $node[\"Normalize Payload1\"].json.ticket.id }}</div><div style=\"font-size:15px;line-height:1.7;margin-top:10px;\"><strong>Subject</strong><br>{{ $node[\"Normalize Payload1\"].json.ticket.subject || \"-\" }}</div><div style=\"font-size:15px;line-height:1.7;margin-top:10px;\"><strong>Status</strong><br>Closed</div></td></tr></table><p style=\"margin:0;font-size:15px;line-height:1.6;\">Kind regards,<br><strong>Kent Business College Support</strong></p></td></tr></table></td></tr></table></div>",
           "options": {}
         },
         "type": "n8n-nodes-base.gmail",
         "typeVersion": 2.2,
         "position": [
-          816,
-          2208
+          1040,
+          2144
         ],
         "id": "d9b20034-c26d-4e0d-a26c-801ada488164",
         "name": "Quick Ticket Closed1",
@@ -472,6 +472,100 @@
             "name": "Google Service Account account"
           }
         }
+      },
+      {
+        "parameters": {
+          "sendTo": "={{ $node[\"Normalize Payload1\"].json.requester.email }}",
+          "subject": "={{ $json.closureEmail?.subject || ('Support ticket ' + $json.ticket.id + ' closed') }}",
+          "message": "=<div style=\"margin:0;padding:0;background:#f4f6fb;font-family:Georgia,'Times New Roman',serif;color:#111827;\"><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"background:#f4f6fb;margin:0;padding:28px 0;\"><tr><td align=\"center\" style=\"padding:0 16px;\"><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"max-width:640px;background:#ffffff;border:1px solid #dedede;border-radius:8px;overflow:hidden;\"><tr><td style=\"background:#17172b;color:#ffffff;padding:24px 28px;\"><div style=\"font-size:13px;letter-spacing:1.3px;text-transform:uppercase;font-weight:700;color:#dbe7ff;\">Kent Business College</div><div style=\"font-size:22px;font-weight:700;margin-top:8px;\">Support Ticket Closed</div></td></tr><tr><td style=\"padding:26px 28px 30px;\"><p style=\"margin:0 0 14px;font-size:16px;line-height:1.6;\">Dear <strong>{{ $node[\"Normalize Payload1\"].json.requester.name || \"there\" }}</strong>,</p><p style=\"margin:0 0 22px;font-size:15px;line-height:1.7;\">{{ $json.closureMessageHtml || \"Your support ticket has now been closed. If you still need help, please submit a new support request through the support portal.\" }}</p><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"background:#f8f9fc;border-left:4px solid #2f855a;border-radius:4px;margin:0 0 22px;\"><tr><td style=\"padding:16px 18px;\"><div style=\"font-size:15px;line-height:1.7;\"><strong>Ticket ID</strong><br>{{ $node[\"Normalize Payload1\"].json.ticket.id }}</div><div style=\"font-size:15px;line-height:1.7;margin-top:10px;\"><strong>Subject</strong><br>{{ $node[\"Normalize Payload1\"].json.ticket.subject || \"-\" }}</div><div style=\"font-size:15px;line-height:1.7;margin-top:10px;\"><strong>Status</strong><br>Closed</div></td></tr></table><p style=\"margin:0;font-size:15px;line-height:1.6;\">Kind regards,<br><strong>Kent Business College Support</strong></p></td></tr></table></td></tr></table></div>",
+          "options": {
+            "attachmentsUi": {
+              "attachmentsBinary": [
+                {
+                  "property": "={{ $json.attachmentProperties }}"
+                }
+              ]
+            }
+          }
+        },
+        "type": "n8n-nodes-base.gmail",
+        "typeVersion": 2.2,
+        "position": [
+          1040,
+          2304
+        ],
+        "id": "ad01331f-c6cd-4aa9-a57a-889969b7ab84",
+        "name": "Quick Ticket Closed With Image",
+        "webhookId": "e25b3aa2-0a49-43e7-8008-c0ee8ffa0d4a",
+        "credentials": {
+          "gmailOAuth2": {
+            "id": "DZ8VIkkppghFEoGg",
+            "name": "Charly Account"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "rules": {
+            "values": [
+              {
+                "conditions": {
+                  "options": {
+                    "caseSensitive": true,
+                    "leftValue": "",
+                    "typeValidation": "strict",
+                    "version": 3
+                  },
+                  "conditions": [
+                    {
+                      "id": "6ebbc418-7040-4437-8035-b966ae96ab90",
+                      "leftValue": "={{ $json.hasAttachments ? 'with_attachments' : 'without_attachments' }}",
+                      "rightValue": "with_attachments",
+                      "operator": {
+                        "type": "string",
+                        "operation": "equals",
+                        "name": "filter.operator.equals"
+                      }
+                    }
+                  ],
+                  "combinator": "and"
+                }
+              },
+              {
+                "conditions": {
+                  "options": {
+                    "caseSensitive": true,
+                    "leftValue": "",
+                    "typeValidation": "strict",
+                    "version": 3
+                  },
+                  "conditions": [
+                    {
+                      "id": "c263299f-8419-46d0-96eb-663a8ce023b3",
+                      "leftValue": "={{ $json.hasAttachments ? 'with_attachments' : 'without_attachments' }}",
+                      "rightValue": "without_attachments",
+                      "operator": {
+                        "type": "string",
+                        "operation": "equals",
+                        "name": "filter.operator.equals"
+                      }
+                    }
+                  ],
+                  "combinator": "and"
+                }
+              }
+            ]
+          },
+          "options": {}
+        },
+        "type": "n8n-nodes-base.switch",
+        "typeVersion": 3.4,
+        "position": [
+          816,
+          2208
+        ],
+        "id": "e241d056-a758-4666-8636-110f29e6343c",
+        "name": "Route Closure Image"
       }
     ],
     "connections": {
@@ -508,7 +602,7 @@
           ],
           [
             {
-              "node": "Quick Ticket Closed1",
+              "node": "Route Closure Image",
               "type": "main",
               "index": 0
             }
@@ -625,6 +719,35 @@
           [
             {
               "node": "Respond to Webhook11",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Route Closure Image": {
+        "main": [
+          [
+            {
+              "node": "Quick Ticket Closed With Image",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Quick Ticket Closed1",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Quick Ticket Closed With Image": {
+        "main": [
+          [
+            {
+              "node": "Respond to Webhook9",
               "type": "main",
               "index": 0
             }

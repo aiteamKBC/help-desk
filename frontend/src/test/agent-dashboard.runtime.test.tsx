@@ -537,7 +537,7 @@ describe("AgentDashboard runtime", () => {
     render(<MemoryRouter initialEntries={["/admin"]}><AgentDashboard /></MemoryRouter>);
     const trigger = await screen.findByRole("button", { name: "Change status for KBC-000001" });
     fireEvent.click(trigger);
-    fireEvent.click(screen.getByRole("button", { name: "Closed", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: /^Closed$/ }));
     fireEvent.change(screen.getByRole("textbox", { name: "Reason for status change" }), { target: { value: "Issue resolved" } });
     expect(patches).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Confirm change" }));
@@ -550,6 +550,48 @@ describe("AgentDashboard runtime", () => {
     }]));
     await waitFor(() => expect(screen.getByRole("button", { name: "Change status for KBC-000001" })).toHaveTextContent("Closed"));
     expect(screen.queryByRole("heading", { name: "Ticket KBC-000001" })).not.toBeInTheDocument();
+  });
+
+  it("uploads the selected image with the closure email", async () => {
+    let detail = buildRuntimeTicketDetail("KBC-000001");
+    let submitted: FormData | null = null;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/closure-email-draft")) {
+        return new Response(JSON.stringify({
+          available: true, recipients: [{ type: "requester", name: "Ayman", email: "ayman@example.com" }],
+          subject: "Ticket closed", message: "See attached",
+        }), { status: 200 });
+      }
+      if (url === "/api/admin/tickets/KBC-000001" && init?.method === "POST") {
+        submitted = init.body as FormData;
+        detail = { ...detail, ticket: { ...detail.ticket, status: "Closed" } };
+        return new Response(JSON.stringify(detail), { status: 200 });
+      }
+      if (url.startsWith("/api/admin/tickets") && !url.includes("/metrics")) {
+        return new Response(JSON.stringify({ tickets: [detail.ticket] }), { status: 200 });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    render(<MemoryRouter initialEntries={["/admin"]}><AgentDashboard /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Change status for KBC-000001" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Closed$/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Reason for status change" }), { target: { value: "Issue resolved" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm change" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Send closure email" }));
+    const file = new File(["image bytes"], "steps.png", { type: "image/png" });
+    fireEvent.change(await screen.findByLabelText("Image attachment (optional)"), { target: { files: [file] } });
+    fireEvent.click(screen.getByRole("button", { name: "Close ticket & queue email" }));
+
+    await waitFor(() => expect(submitted).not.toBeNull());
+    expect((submitted!.get("closureImage") as File).name).toBe("steps.png");
+    expect((submitted!.get("closureImage") as File).size).toBe(file.size);
+    expect(JSON.parse(String(submitted!.get("closureNotification")))).toEqual({
+      send: true, subject: "Ticket closed", message: "See attached",
+    });
+    expect(submitted!.get("note")).toBe("Issue resolved");
   });
 
   it.each([

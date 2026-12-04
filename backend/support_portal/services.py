@@ -289,6 +289,7 @@ SUPPORT_NOTIFICATION_MAX_ATTEMPTS = 4
 SUPPORT_NOTIFICATION_RETRY_BACKOFF_SECONDS = (1.0, 4.0, 15.0)
 SUPPORT_NOTIFICATION_ATTACHMENT_DEFAULT_MAX_FILE_BYTES = 8 * 1024 * 1024
 SUPPORT_NOTIFICATION_ATTACHMENT_DEFAULT_MAX_TOTAL_BYTES = 18 * 1024 * 1024
+CLOSURE_EMAIL_IMAGE_MAX_BYTES = 3 * 1024 * 1024
 SUPPORT_NOTIFICATION_HISTORY_EVENTS = {
     SUPPORT_NOTIFICATION_EVENT_LEARNER_CREATED: ("submitted_for_learner_created_email_sent", "submitted_for_learner_created_email_failed"),
     SUPPORT_NOTIFICATION_EVENT_LEARNER_CLOSED: ("submitted_for_learner_closed_email_sent", "submitted_for_learner_closed_email_failed"),
@@ -869,6 +870,28 @@ def store_uploaded_ticket_attachments(ticket_public_id: str, uploaded_files: lis
         raise
 
     return stored_attachments
+
+
+def validate_closure_email_image(uploaded_file: Any) -> None:
+    file_size = int(getattr(uploaded_file, "size", 0) or 0)
+    if file_size <= 0 or file_size >= CLOSURE_EMAIL_IMAGE_MAX_BYTES:
+        raise ApiError(400, "Choose an image smaller than 3 MB.")
+
+    file_name = sanitize_support_attachment_name(getattr(uploaded_file, "name", ""))
+    extension = Path(file_name).suffix.lower()
+    mime_type = sanitize_text(getattr(uploaded_file, "content_type", "")).lower()
+    formats = {
+        ".png": ("image/png", lambda header: header.startswith(b"\x89PNG\r\n\x1a\n")),
+        ".jpg": ("image/jpeg", lambda header: header.startswith(b"\xff\xd8\xff")),
+        ".jpeg": ("image/jpeg", lambda header: header.startswith(b"\xff\xd8\xff")),
+        ".webp": ("image/webp", lambda header: header.startswith(b"RIFF") and header[8:12] == b"WEBP"),
+        ".gif": ("image/gif", lambda header: header.startswith((b"GIF87a", b"GIF89a"))),
+    }
+    expected = formats.get(extension)
+    header = uploaded_file.read(16)
+    uploaded_file.seek(0)
+    if not expected or mime_type != expected[0] or not expected[1](header):
+        raise ApiError(400, "Choose a valid PNG, JPEG, WebP, or GIF image.")
 
 
 def store_uploaded_message_attachment(ticket_public_id: str, uploaded_file: Any) -> dict[str, Any]:
@@ -7092,6 +7115,8 @@ def build_support_notification_webhook_payload(
             "subject": sanitize_text(closure_email.get("subject")),
             "message": sanitize_text(closure_email.get("message")),
         }
+        if closure_email.get("attachments"):
+            payload["closureEmail"]["attachments"] = list(closure_email["attachments"])
     if event == SUPPORT_NOTIFICATION_EVENT_AI_TEAM_TICKET_SUBMITTED:
         payload["ticket"]["inquiry"] = sanitize_text(ticket.get("inquiry"))
 
@@ -7149,6 +7174,15 @@ def send_support_notification_webhook(
     *,
     attachments: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    if payload.get("event") in {SUPPORT_NOTIFICATION_EVENT_QUICK_TICKET_CLOSED, SUPPORT_NOTIFICATION_EVENT_LEARNER_CLOSED}:
+        for attachment in attachments or []:
+            storage_key = sanitize_text(attachment.get("storageKey"))
+            try:
+                available = bool(storage_key) and resolve_support_attachment_path(storage_key).is_file()
+            except ApiError:
+                available = False
+            if not available:
+                return {"configured": True, "delivered": False, "status": None, "response": "attachment_unavailable"}
     # Direct Microsoft Graph delivery replaces n8n whenever the mail app is
     # configured (AZURE_MAIL_*). The e-mail is rendered in-backend from this same
     # payload; n8n stays only as a fallback for deployments without Graph set up.
@@ -7400,6 +7434,7 @@ def queue_ai_team_ticket_submitted_notification(ticket: dict[str, Any], *, statu
 def queue_quick_ticket_closed_notification(
     ticket: dict[str, Any], *, status: str, status_reason: str, closed_at: Any = None,
     closure_email: dict[str, Any] | None = None,
+    attachments: list[dict[str, Any]] | None = None,
 ) -> None:
     payload = build_support_notification_webhook_payload(
         SUPPORT_NOTIFICATION_EVENT_QUICK_TICKET_CLOSED,
@@ -7415,6 +7450,7 @@ def queue_quick_ticket_closed_notification(
         event=SUPPORT_NOTIFICATION_EVENT_QUICK_TICKET_CLOSED,
         payload=payload,
         sent_metadata_key=QUICK_TICKET_CLOSED_NOTIFICATION_SENT_AT_METADATA_KEY,
+        attachments=attachments,
     )
 
 
@@ -7422,6 +7458,7 @@ def queue_submitted_for_learner_notification(
     ticket: dict[str, Any], *, closed: bool = False, status: str | None = None,
     status_reason: str | None = None, closed_at: Any = None,
     closure_email: dict[str, Any] | None = None,
+    attachments: list[dict[str, Any]] | None = None,
     force: bool = False,
 ) -> None:
     metadata = normalize_json_object(ticket.get("metadata"))
@@ -7448,7 +7485,7 @@ def queue_submitted_for_learner_notification(
     payload["submittedFor"] = {**learner, "email": recipient, "notificationEmail": recipient}
     queue_support_notification_delivery(
         ticket_id=int(ticket["id"]), ticket_public_id=sanitize_text(ticket.get("public_id")),
-        event=event, payload=payload, sent_metadata_key=sent_key,
+        event=event, payload=payload, sent_metadata_key=sent_key, attachments=attachments,
     )
 
 
@@ -21091,7 +21128,10 @@ def get_ticket_chat_context_response(public_id: str) -> dict[str, Any]:
     }
 
 
-def update_admin_ticket(public_id: str, payload: dict[str, Any], *, uploaded_files: list[Any] | None = None) -> dict[str, Any]:
+def update_admin_ticket(
+    public_id: str, payload: dict[str, Any], *,
+    uploaded_files: list[Any] | None = None, closure_images: list[Any] | None = None,
+) -> dict[str, Any]:
     requested_status = sanitize_text(payload.get("status")) if "status" in payload else None
     requested_status_reason = sanitize_text(payload.get("statusReason")) if "statusReason" in payload else None
     requested_chat_state = sanitize_text(payload.get("chatState")).lower() if "chatState" in payload else None
@@ -21099,6 +21139,7 @@ def update_admin_ticket(public_id: str, payload: dict[str, Any], *, uploaded_fil
     requested_assigned_team = sanitize_text(payload.get("assignedTeam")) if "assignedTeam" in payload else None
     requested_documentation = payload.get("documentation") if isinstance(payload.get("documentation"), dict) else None
     uploaded_documentation_files = list(uploaded_files or [])
+    closure_image_files = list(closure_images or [])
     should_create_follow_up_ticket = normalize_bool(payload.get("createFollowUpTicket"))
     requested_follow_up_inquiry = sanitize_text(payload.get("followUpInquiry"))
     has_escalation_agent_input = "escalationAgentId" in payload
@@ -21139,6 +21180,12 @@ def update_admin_ticket(public_id: str, payload: dict[str, Any], *, uploaded_fil
         raise ApiError(400, "The closure email subject is too long.")
     if len(closure_email_message) > 5000:
         raise ApiError(400, "The closure email message is too long.")
+    if closure_image_files:
+        if not send_closure_email or requested_status != "Closed":
+            raise ApiError(400, "An image can only be attached to a closure email.")
+        if len(closure_image_files) != 1:
+            raise ApiError(400, "Attach one image to the closure email.")
+        validate_closure_email_image(closure_image_files[0])
 
     if uploaded_documentation_files and requested_documentation is None:
         raise ApiError(400, "Documentation payload is required when uploading documentation attachments.")
@@ -21151,6 +21198,7 @@ def update_admin_ticket(public_id: str, payload: dict[str, Any], *, uploaded_fil
     team_member_notification_ticket: dict[str, Any] | None = None
     learning_plan_transfer_notification_payload: dict[str, Any] | None = None
     documentation_history_events: list[tuple[str, dict[str, Any]]] = []
+    closure_email_attachments: list[dict[str, Any]] = []
 
     with transaction.atomic():
         ticket = run_query_one(
@@ -21200,6 +21248,8 @@ def update_admin_ticket(public_id: str, payload: dict[str, Any], *, uploaded_fil
 
         if normalize_bool(ticket.get("is_archived")):
             raise ApiError(409, "Restore this ticket before editing it.")
+        if closure_image_files and sanitize_text(ticket.get("status")) == "Closed":
+            raise ApiError(409, "This ticket is already closed.")
 
         apply_ticket_sla_policy(ticket)
 
@@ -21737,6 +21787,16 @@ def update_admin_ticket(public_id: str, payload: dict[str, Any], *, uploaded_fil
             and sanitize_text(ticket.get("status")) != "Closed"
             and next_status == "Closed"
         )
+        if closure_image_files:
+            stored_image = store_uploaded_ticket_attachment(ticket["public_id"], closure_image_files[0])
+            closure_email_attachments = insert_ticket_attachment_rows(
+                int(ticket["id"]), ticket["public_id"], [stored_image],
+                metadata_overrides={"source": "closure_email"},
+            )
+            closure_email["attachments"] = [
+                {"name": item["name"], "mimeType": item["mimeType"], "size": item["size"]}
+                for item in closure_email_attachments
+            ]
         if sanitize_text(ticket.get("status")) != "Closed" and next_status == "Closed":
             insert_history_event(
                 ticket["id"],
@@ -21768,7 +21828,7 @@ def update_admin_ticket(public_id: str, payload: dict[str, Any], *, uploaded_fil
         try:
             queue_submitted_for_learner_notification(
                 ticket, closed=True, status=next_status, status_reason=next_status_reason,
-                closure_email=closure_email, force=True,
+                closure_email=closure_email, attachments=closure_email_attachments, force=True,
             )
         except Exception:
             logger.warning("Could not queue the learner closure notification for %s", ticket.get("public_id"), exc_info=True)
@@ -21778,6 +21838,7 @@ def update_admin_ticket(public_id: str, payload: dict[str, Any], *, uploaded_fil
             status=next_status,
             status_reason=next_status_reason,
             closure_email=closure_email,
+            attachments=closure_email_attachments,
         )
     if learning_plan_transfer_webhook_ticket_id and learning_plan_transfer_webhook_payload:
         notify_learning_plan_ticket_transfer(

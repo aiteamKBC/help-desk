@@ -1228,6 +1228,28 @@ function buildAdminJsonHeaders() {
   });
 }
 
+function submitAdminTicketUpdate(ticketId: string, body: Record<string, unknown>, documentationFiles: File[] = []) {
+  const notification = body.closureNotification as ClosureNotificationInput | undefined;
+  const image = notification?.image;
+  const requestBody = notification ? { ...body, closureNotification: {
+    send: notification.send, subject: notification.subject, message: notification.message,
+  } } : body;
+  const url = `/api/admin/tickets/${encodeURIComponent(ticketId)}`;
+
+  if (!image && documentationFiles.length === 0) {
+    return fetch(url, { method: "PATCH", headers: buildAdminJsonHeaders(), body: JSON.stringify(requestBody) });
+  }
+
+  const formData = new FormData();
+  Object.entries(requestBody).forEach(([key, value]) => {
+    formData.append(key, key === "documentation" || key === "closureNotification"
+      ? JSON.stringify(value) : value == null ? "" : String(value));
+  });
+  documentationFiles.forEach((file) => formData.append("documentationFiles", file, file.name || "attachment"));
+  if (image) formData.append("closureImage", image, image.name);
+  return fetch(url, { method: "POST", headers: buildCsrfHeaders(), body: formData });
+}
+
 function getNormalizedAdminRole(session?: Pick<AdminSession, "role"> | null) {
   return (session?.role || "").trim().toLowerCase();
 }
@@ -5353,11 +5375,7 @@ const AgentDashboard = () => {
         requestBody.assignedAgentId = options.assignedAgentId;
       }
 
-      const response = await fetch(`/api/admin/tickets/${encodeURIComponent(activeDetail.ticket.id)}`, {
-        method: "PATCH",
-        headers: buildAdminJsonHeaders(),
-        body: JSON.stringify(requestBody),
-      });
+      const response = await submitAdminTicketUpdate(activeDetail.ticket.id, requestBody);
 
       const payload = (await response.json().catch(() => null)) as DetailResponse | null;
 
@@ -6796,10 +6814,8 @@ const AgentDashboard = () => {
     if (!hasFullAdminAccess || ticket.isArchived) {
       throw new Error("This ticket cannot be edited here.");
     }
-    const response = await fetch(`/api/admin/tickets/${encodeURIComponent(ticket.id)}`, {
-      method: "PATCH",
-      headers: buildAdminJsonHeaders(),
-      body: JSON.stringify({ status, note, ...(status === "Closed" ? { statusReason: "Closed via Agent", closureNotification } : {}) }),
+    const response = await submitAdminTicketUpdate(ticket.id, {
+      status, note, ...(status === "Closed" ? { statusReason: "Closed via Agent", closureNotification } : {}),
     });
     const payload = (await response.json().catch(() => null)) as DetailResponse | null;
     if (!response.ok || !payload?.ticket) {
@@ -6894,32 +6910,7 @@ const AgentDashboard = () => {
         }
       }
 
-      let response: Response;
-      if (serializedStandardDocumentationToSave && documentationUploadFiles.length > 0) {
-        const formData = new FormData();
-        Object.entries(requestBody).forEach(([key, value]) => {
-          if (key === "documentation" || key === "closureNotification") {
-            formData.append(key, JSON.stringify(value));
-            return;
-          }
-
-          formData.append(key, value == null ? "" : String(value));
-        });
-        documentationUploadFiles.forEach((file) => {
-          formData.append("documentationFiles", file, file.name || "attachment");
-        });
-        response = await fetch(`/api/admin/tickets/${encodeURIComponent(activeDetail.ticket.id)}`, {
-          method: "POST",
-          headers: buildCsrfHeaders(),
-          body: formData,
-        });
-      } else {
-        response = await fetch(`/api/admin/tickets/${encodeURIComponent(activeDetail.ticket.id)}`, {
-          method: "PATCH",
-          headers: buildAdminJsonHeaders(),
-          body: JSON.stringify(requestBody),
-        });
-      }
+      const response = await submitAdminTicketUpdate(activeDetail.ticket.id, requestBody, documentationUploadFiles);
 
       const payload = (await response.json().catch(() => null)) as DetailResponse | null;
 

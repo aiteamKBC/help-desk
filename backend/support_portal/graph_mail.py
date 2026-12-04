@@ -11,6 +11,7 @@ e-mail per event, so the notification call sites don't change. All helpers retur
 """
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import threading
@@ -95,6 +96,7 @@ def send_graph_mail(
     html: str,
     cc: list[str] | None = None,
     sender: str | None = None,
+    attachments: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     recipients = [a for a in (to or []) if a]
     if not is_graph_mail_configured() or not recipients:
@@ -112,6 +114,8 @@ def send_graph_mail(
     }
     if cc:
         message["message"]["ccRecipients"] = [{"emailAddress": {"address": a}} for a in cc if a]
+    if attachments:
+        message["message"]["attachments"] = attachments
     status, raw = _post(
         _GRAPH_SEND_URL.format(sender=urllib.parse.quote(sender or settings.AZURE_MAIL_SENDER)),
         data=json.dumps(message).encode(),
@@ -435,13 +439,27 @@ def render_notification_email(payload: dict[str, Any]) -> tuple[str, str]:
 
 
 def send_notification_via_graph(payload: dict[str, Any], attachments: list[Any] | None = None) -> dict[str, Any]:
-    """Render ``payload`` into a Kent e-mail and send it via Graph.
-
-    (Attachments are not yet forwarded through Graph; the e-mail links back to the
-    ticket instead. Evidence files stay available in the portal.)
-    """
+    """Render ``payload`` into a Kent e-mail and send it via Graph."""
     recipients = [a for a in (payload.get("recipients") or []) if a]
     if not recipients:
         return {"configured": True, "delivered": False, "status": None, "response": "no_recipients"}
     subject, html = render_notification_email(payload)
-    return send_graph_mail(to=recipients, subject=subject, html=html)
+    graph_attachments: list[dict[str, Any]] = []
+    if payload.get("event") in {"quick_ticket_closed", "submitted_for_learner_closed"}:
+        from .services import resolve_support_attachment_path
+
+        for attachment in attachments or []:
+            storage_key = str(attachment.get("storageKey") or "")
+            if not storage_key:
+                return {"configured": True, "delivered": False, "status": None, "response": "attachment_unavailable"}
+            try:
+                content = resolve_support_attachment_path(storage_key).read_bytes()
+            except Exception:
+                return {"configured": True, "delivered": False, "status": None, "response": "attachment_unavailable"}
+            graph_attachments.append({
+                "@odata.type": "#microsoft.graph.fileAttachment",
+                "name": str(attachment.get("name") or "image"),
+                "contentType": str(attachment.get("mimeType") or "application/octet-stream"),
+                "contentBytes": base64.b64encode(content).decode("ascii"),
+            })
+    return send_graph_mail(to=recipients, subject=subject, html=html, attachments=graph_attachments)

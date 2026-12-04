@@ -30,3 +30,29 @@ it("keeps email off by default and only loads the editable draft after opt-in", 
   }));
   fetchMock.mockRestore();
 });
+
+it("attaches a selected image to the closure email and allows removing it", async () => {
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({
+    available: true,
+    recipients: [{ type: "requester", name: "Ayman", email: "ayman@example.com" }],
+    subject: "Ticket closed",
+    message: "Here is the fix",
+  }), { status: 200, headers: { "Content-Type": "application/json" } }));
+  const onConfirm = vi.fn(async () => true);
+  render(<CloseTicketDialog open onOpenChange={() => {}} ticketId="KBC-1" note="Resolved"
+    onNoteChange={() => {}} isSaving={false} onConfirm={onConfirm} />);
+
+  fireEvent.click(screen.getByRole("switch", { name: "Send closure email" }));
+  await screen.findByLabelText("Image attachment (optional)");
+  const image = new File(["image bytes"], "steps.png", { type: "image/png" });
+  fireEvent.change(screen.getByLabelText("Image attachment (optional)"), { target: { files: [image] } });
+  expect(screen.getByText("steps.png")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Close ticket & queue email" }));
+  await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({
+    send: true, subject: "Ticket closed", message: "Here is the fix", image,
+  }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove image" }));
+  expect(screen.queryByText("steps.png")).not.toBeInTheDocument();
+
+  fetchMock.mockRestore();
+});

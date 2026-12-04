@@ -355,7 +355,7 @@ def parse_coverage_tutor_follow_up_request(request) -> tuple[dict, list]:
     return parse_json_body(request), []
 
 
-def parse_admin_ticket_update_request(request) -> tuple[dict, list]:
+def parse_admin_ticket_update_request(request) -> tuple[dict, list, list]:
     content_type = (request.content_type or "").strip().lower()
     if content_type.startswith("multipart/form-data") or content_type.startswith("application/x-www-form-urlencoded"):
         payload: dict[str, object] = {}
@@ -364,13 +364,13 @@ def parse_admin_ticket_update_request(request) -> tuple[dict, list]:
                 try:
                     payload[key] = json.loads(value) if value else {}
                 except json.JSONDecodeError as error:
-                    raise ApiError(400, "Invalid documentation payload.") from error
+                    raise ApiError(400, f"Invalid {key} payload.") from error
                 continue
             payload[key] = value
 
-        return payload, list(request.FILES.getlist("documentationFiles"))
+        return payload, list(request.FILES.getlist("documentationFiles")), list(request.FILES.getlist("closureImage"))
 
-    return parse_json_body(request), []
+    return parse_json_body(request), [], []
 
 
 def normalize_request_session_instance_id(value: object) -> str:
@@ -854,12 +854,13 @@ def admin_ticket_detail(request, public_id: str):
         if request.method == "GET":
             return JsonResponse(get_admin_ticket_detail_response(public_id, actor))
 
-        payload, uploaded_files = parse_admin_ticket_update_request(request)
+        payload, uploaded_files, closure_images = parse_admin_ticket_update_request(request)
         return JsonResponse(
             update_admin_ticket(
                 public_id,
                 build_session_bound_admin_payload(request, payload=payload),
                 uploaded_files=uploaded_files,
+                closure_images=closure_images,
             )
         )
     except Exception as error:
