@@ -121,7 +121,7 @@ export function CloseTicketDialog({
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !isSaving && onOpenChange(nextOpen)}>
-      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-3xl">
+      <DialogContent className="max-h-[92vh] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle>Close Ticket {ticketId}</DialogTitle>
           <DialogDescription>Record the internal reason, then choose whether the requester should receive an email.</DialogDescription>
@@ -130,7 +130,7 @@ export function CloseTicketDialog({
         <div className="space-y-5">
           <div className="space-y-2">
             <Label htmlFor={`close-note-${ticketId}`}>Internal note *</Label>
-            <Textarea id={`close-note-${ticketId}`} rows={3} value={note} onChange={(event) => onNoteChange(event.target.value)}
+            <Textarea id={`close-note-${ticketId}`} className="min-h-36 resize-y" value={note} onChange={(event) => onNoteChange(event.target.value)}
               placeholder="Add the internal reason for closing this ticket..." disabled={isSaving} />
             <p className="text-xs text-muted-foreground">Visible to support staff only. It is never copied into the email.</p>
           </div>
@@ -161,7 +161,7 @@ export function CloseTicketDialog({
                     <TabsList><TabsTrigger value="edit">Edit</TabsTrigger><TabsTrigger value="preview">Preview</TabsTrigger></TabsList>
                     <TabsContent value="edit" className="space-y-3 pt-2">
                       <div><Label htmlFor={`close-subject-${ticketId}`}>Subject</Label><Input id={`close-subject-${ticketId}`} className="mt-1" value={subject} maxLength={200} onChange={(event) => setSubject(event.target.value)} disabled={isSaving} /></div>
-                      <div><Label htmlFor={`close-message-${ticketId}`}>Message to requester</Label><Textarea id={`close-message-${ticketId}`} className="mt-1 min-h-36" value={message} maxLength={5000} onChange={(event) => setMessage(event.target.value)} disabled={isSaving} /></div>
+                      <div><Label htmlFor={`close-message-${ticketId}`}>Message to requester</Label><Textarea id={`close-message-${ticketId}`} className="mt-1 min-h-52 resize-y" value={message} maxLength={5000} onChange={(event) => setMessage(event.target.value)} disabled={isSaving} /></div>
                       <div className="space-y-2">
                         <Label htmlFor={`close-image-${ticketId}`}>Image attachment (optional)</Label>
                         <Input id={`close-image-${ticketId}`} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="mt-1" disabled={isSaving} onChange={(event) => { selectImage(event.target.files?.[0] || null); event.target.value = ""; }} />

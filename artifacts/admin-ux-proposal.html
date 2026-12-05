@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kent Support Desk · Admin UX proposal</title>
+  <style>
+    :root { font-family: "Segoe UI", Arial, sans-serif; color: #211b38; background: #f5f2ff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 1200px; }
+    button, input, textarea { font: inherit; }
+    button { cursor: default; }
+    .hero { height: 148px; background: center / cover no-repeat url("../frontend/public/kbc-dashboard-header.jpg"); }
+    .shell { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 18px; padding: 18px; min-height: 752px; }
+    .sidebar, .panel, .metric { background: #fff; border: 1px solid #e7e1fb; box-shadow: 0 5px 22px #3923810c; }
+    .sidebar { border-radius: 17px; padding: 15px; display: flex; flex-direction: column; gap: 8px; }
+    .profile { display: flex; align-items: center; gap: 10px; border-radius: 13px; border: 1px solid #e9e3ff; padding: 12px; }
+    .avatar { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; background: #efe9ff; color: #5e33ec; font-weight: 700; }
+    .eyebrow { font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: #815fec; }
+    .profile strong { display: block; margin-top: 2px; font-size: 13px; }
+    .side-label { margin: 19px 8px 5px; font-size: 10px; letter-spacing: .1em; font-weight: 700; color: #8a829f; }
+    .nav-item { padding: 11px 12px; border-radius: 10px; font-size: 13px; color: #574d72; display: flex; align-items: center; gap: 10px; }
+    .nav-item.active { background: #eee8ff; color: #5b31e7; font-weight: 700; }
+    .nav-dot { width: 18px; text-align: center; font-size: 15px; }
+    .side-bottom { margin-top: auto; border-top: 1px solid #eee9fa; padding: 16px 7px 4px; font-size: 12px; color: #756b8b; }
+    main { min-width: 0; }
+    .title-row { display: flex; justify-content: space-between; align-items: flex-start; padding: 2px 2px 16px; }
+    h1 { font-size: 25px; line-height: 1.2; margin: 0 0 4px; }
+    .muted { color: #77708c; }
+    .title-row p { margin: 0; font-size: 12px; }
+    .badge { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; font-weight: 650; white-space: nowrap; }
+    .badge.green { background: #e5f7ec; color: #157440; border: 1px solid #bce9ce; }
+    .badge.orange { background: #fff1df; color: #a65b08; border: 1px solid #f9ddb4; }
+    .badge.red { background: #ffebee; color: #b42342; border: 1px solid #ffd1d9; }
+    .badge.purple { background: #f0ebff; color: #6035de; border: 1px solid #e1d8ff; }
+    .presence { padding: 8px 12px; font-size: 11px; background: #fff; border: 1px solid #e7e1fb; border-radius: 10px; }
+    .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+    .metric { border-radius: 14px; padding: 15px 17px; height: 95px; display: flex; justify-content: space-between; }
+    .metric span { font-size: 12px; color: #706786; }
+    .metric strong { display: block; font-size: 27px; line-height: 1.15; margin-top: 9px; }
+    .metric i { font-style: normal; width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; background: #eee8ff; color: #6538e8; font-size: 17px; }
+    .metric:nth-child(2) i { background: #fff2df; color: #db8700; }
+    .metric:nth-child(3) i { background: #e6f7ed; color: #20a366; }
+    .metric:nth-child(4) i { background: #ffebee; color: #dd335c; }
+    .panel { border-radius: 17px; overflow: hidden; }
+    .panel-head { padding: 17px 18px 14px; border-bottom: 1px solid #ece7f7; }
+    .panel-title { display: flex; justify-content: space-between; align-items: baseline; }
+    h2 { margin: 0; font-size: 18px; }
+    .count { color: #7b738e; font-size: 12px; }
+    .filters { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+    .segmented { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid #e7e0f9; border-radius: 9px; background: #faf9ff; }
+    .segmented span { padding: 7px 12px; border-radius: 7px; font-size: 11px; }
+    .segmented .selected { background: #6038ea; color: #fff; font-weight: 700; }
+    .select, .search { border: 1px solid #e3ddf3; background: #fff; color: #4a405f; border-radius: 9px; padding: 9px 11px; font-size: 11px; height: 36px; }
+    .select { min-width: 113px; display: flex; justify-content: space-between; gap: 12px; }
+    .search { min-width: 235px; margin-left: auto; color: #867d99; }
+    .chips { display: flex; gap: 7px; align-items: center; margin-top: 12px; font-size: 11px; }
+    .chip { background: #f1edff; color: #6039d3; border: 1px solid #ded4ff; border-radius: 999px; padding: 5px 9px; }
+    .clear { color: #6540d3; font-weight: 650; margin-left: 4px; }
+    table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+    th { background: #f7f4ff; font-size: 10px; text-align: left; color: #73698e; letter-spacing: .06em; text-transform: uppercase; height: 40px; padding: 0 12px; }
+    td { border-top: 1px solid #eeeaf8; padding: 10px 12px; height: 72px; vertical-align: middle; font-size: 11px; }
+    td strong { display: block; font-size: 12px; font-weight: 650; margin-bottom: 4px; }
+    td small { display: block; font-size: 10px; color: #817a94; line-height: 1.4; }
+    .id { font-weight: 700; font-size: 12px; white-space: nowrap; }
+    .status { padding: 5px 9px; font-size: 10px; }
+    .status-link { display: block; color: #6038e6; font-weight: 650; margin-top: 7px; font-size: 10px; }
+    .sla { color: #158346; font-weight: 650; }
+    .action { display: inline-block; border: 1px solid #dcd2ff; border-radius: 8px; padding: 7px 8px; color: #4b28bc; font-weight: 650; font-size: 10px; white-space: nowrap; }
+    .action.more { margin-left: 5px; width: 28px; text-align: center; }
+    .table-foot { height: 48px; padding: 14px 18px; display: flex; justify-content: space-between; font-size: 11px; color: #786f8e; border-top: 1px solid #eeeaf8; }
+    .proposal-tag { position: fixed; right: 16px; top: 108px; z-index: 4; border-radius: 999px; padding: 7px 11px; background: #27203f; color: white; font-size: 10px; letter-spacing: .02em; }
+    .scrim { display: none; position: fixed; inset: 0; z-index: 3; background: rgba(28, 19, 61, .57); align-items: center; justify-content: center; }
+    .scrim:target { display: flex; }
+    .dialog { width: 770px; max-height: 845px; background: #fff; border-radius: 18px; box-shadow: 0 30px 90px #130f3090; overflow: hidden; }
+    .dialog-head { padding: 23px 27px 18px; border-bottom: 1px solid #eeeaf5; display: flex; justify-content: space-between; }
+    .dialog-head h2 { font-size: 20px; }
+    .dialog-head p { margin: 6px 0 0; font-size: 12px; color: #7c748d; }
+    .x { font-size: 23px; font-weight: 300; color: #8c839d; }
+    .dialog-body { padding: 18px 27px 20px; }
+    .section-label { font-size: 11px; font-weight: 700; margin-bottom: 9px; }
+    .choice-row { display: flex; gap: 8px; margin-bottom: 18px; }
+    .choice { border: 1px solid #dfd8ef; border-radius: 9px; padding: 10px 15px; font-size: 12px; }
+    .choice.active { background: #5f38e5; color: #fff; border-color: #5f38e5; font-weight: 700; }
+    .label-note { font-size: 11px; font-weight: 700; display: flex; justify-content: space-between; margin-bottom: 8px; }
+    .required { color: #8b819c; font-weight: 400; }
+    .textarea { min-height: 126px; border: 1px solid #cfc4f6; box-shadow: 0 0 0 3px #ede7ff; border-radius: 10px; padding: 12px 14px; font-size: 12px; line-height: 1.6; color: #443a57; }
+    .helper { margin-top: 8px; font-size: 10px; color: #82798f; }
+    .email-card { border: 1px solid #e4def2; border-radius: 12px; padding: 16px; margin-top: 20px; }
+    .email-top { display: flex; justify-content: space-between; align-items: center; }
+    .email-top strong { font-size: 12px; }
+    .email-top p { margin: 4px 0 0; font-size: 10px; color: #80768f; }
+    .toggle { width: 37px; height: 21px; background: #ded8ea; border-radius: 99px; position: relative; }
+    .toggle:before { content: ""; position: absolute; left: 3px; top: 3px; width: 15px; height: 15px; background: #fff; border-radius: 50%; }
+    .summary { background: #f6f3ff; border: 1px solid #e7dfff; border-radius: 11px; padding: 12px 14px; margin-top: 18px; font-size: 11px; line-height: 1.8; }
+    .summary strong { color: #3c286e; }
+    .dialog-foot { display: flex; justify-content: flex-end; align-items: center; gap: 9px; border-top: 1px solid #eeeaf5; padding: 15px 27px; background: #fdfcff; }
+    .dialog-foot span { font-size: 11px; color: #82798f; margin-right: auto; }
+    .foot-button { padding: 10px 15px; border-radius: 9px; font-size: 11px; font-weight: 700; border: 1px solid #dfd8ed; }
+    .foot-button.primary { background: #5e38e7; color: #fff; border-color: #5e38e7; }
+  </style>
+</head>
+<body>
+  <header class="hero" aria-label="Kent Business College banner"></header>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="profile"><div class="avatar">A</div><div><div class="eyebrow">Admin</div><strong>ahmedhamam...</strong></div></div>
+      <div class="side-label">Workspace</div>
+      <div class="nav-item active"><span class="nav-dot">▦</span> Admin Dashboard</div>
+      <div class="nav-item"><span class="nav-dot">◫</span> Support Dashboard</div>
+      <div class="nav-item"><span class="nav-dot">▤</span> Learning Plan Team</div>
+      <div class="nav-item"><span class="nav-dot">♧</span> AI Team</div>
+      <div class="nav-item"><span class="nav-dot">♙</span> Team Management</div>
+      <div class="side-bottom">↻ &nbsp; Refresh<br><br>↩ &nbsp; Logout</div>
+    </aside>
+    <main>
+      <div class="title-row"><div><h1>Ticket workspace</h1><p class="muted">Find, review and resolve support requests in one place.</p></div><div class="presence">● &nbsp; My status: <strong>Available</strong> &nbsp;⌄</div></div>
+      <div class="metrics">
+        <div class="metric"><div><span>Open tickets</span><strong>42</strong></div><i>▤</i></div>
+        <div class="metric"><div><span>Pending tickets</span><strong>171</strong></div><i>◷</i></div>
+        <div class="metric"><div><span>Closed tickets</span><strong>175</strong></div><i>✓</i></div>
+        <div class="metric"><div><span>SLA breaches</span><strong>138</strong></div><i>!</i></div>
+      </div>
+      <section class="panel">
+        <div class="panel-head">
+          <div class="panel-title"><h2>All tickets</h2><span class="count">229 matching tickets</span></div>
+          <div class="filters"><div class="segmented"><span class="selected">Active</span><span>Archived</span></div><div class="select">Closed <span>⌄</span></div><div class="select">Assigned to: All <span>⌄</span></div><div class="select">All time <span>⌄</span></div><div class="select">Newest first <span>⌄</span></div><div class="search">⌕ &nbsp; Search ticket or requester</div></div>
+          <div class="chips"><span class="muted">Active filters:</span><span class="chip">Status: Closed &nbsp;×</span><span class="clear">Clear all</span></div>
+        </div>
+        <table>
+          <colgroup><col style="width:13%"><col style="width:19%"><col style="width:25%"><col style="width:14%"><col style="width:17%"><col style="width:12%"></colgroup>
+          <thead><tr><th>Ticket</th><th>Requester</th><th>Issue</th><th>Status</th><th>Owner &amp; SLA</th><th>Actions</th></tr></thead>
+          <tbody>
+            <tr><td><span class="id">KBC-001266</span><small>Dec 4 · 05:58 PM</small></td><td><strong>Radwa Samir</strong><small>Coach · radwa.samir@kbc...</small></td><td><strong>Wrong MCM result</strong><small>Technical · AI Team</small></td><td><span class="badge green status">● Closed</span><span class="status-link">View closure details →</span></td><td><strong>Ahmed Hamam</strong><small class="sla">✓ On track</small></td><td><span class="action">View ticket</span><span class="action more">···</span></td></tr>
+            <tr><td><span class="id">KBC-001264</span><small>Dec 4 · 04:35 PM</small></td><td><strong>Med Maher</strong><small>Coach · med.maher@kbc...</small></td><td><strong>Formatting code issue</strong><small>Technical · AI Team</small></td><td><span class="badge green status">● Closed</span><span class="status-link">View closure details →</span></td><td><strong>Ahmed Hamam</strong><small class="sla">✓ On track</small></td><td><span class="action">View ticket</span><span class="action more">···</span></td></tr>
+            <tr><td><span class="id">KBC-001262</span><small>Dec 4 · 01:58 PM</small></td><td><strong>Adeyemi Adeshina</strong><small>Coach · adeyemi@kbc...</small></td><td><strong>Monthly meeting follow-up</strong><small>Technical · AI Team</small></td><td><span class="badge green status">● Closed</span><span class="status-link">View closure details →</span></td><td><strong>Ahmed Hamam</strong><small class="sla">✓ On track</small></td><td><span class="action">View ticket</span><span class="action more">···</span></td></tr>
+            <tr><td><span class="id">KBC-001115</span><small>Dec 3 · 12:45 PM</small></td><td><strong>Rukshana Hussain</strong><small>Coach · rukshana@kbc...</small></td><td><strong>Assignment upload issue</strong><small>Technical · Curriculum</small></td><td><span class="badge green status">● Closed</span><span class="status-link">View closure details →</span></td><td><strong>Ahmed Hamam</strong><small class="sla">✓ On track</small></td><td><span class="action">View ticket</span><span class="action more">···</span></td></tr>
+          </tbody>
+        </table>
+        <div class="table-foot"><span>Showing 1–4 of 175 closed tickets</span><span>Previous &nbsp; 1 &nbsp; 2 &nbsp; 3 &nbsp; Next →</span></div>
+      </section>
+    </main>
+  </div>
+  <div id="dialog" class="scrim">
+    <div class="dialog">
+      <div class="dialog-head"><div><h2>Update ticket · KBC-001266</h2><p>Make the change and record the reason in one place.</p></div><span class="x">×</span></div>
+      <div class="dialog-body">
+        <div class="section-label">New status</div>
+        <div class="choice-row"><span class="choice">Open</span><span class="choice">Pending</span><span class="choice active">✓ &nbsp; Closed</span></div>
+        <div class="label-note"><span>Internal closing note</span><span class="required">Required · only staff can see this</span></div>
+        <div class="textarea">Issue resolved with the requester. Confirmed that the correct result is now visible in the learning portal.</div>
+        <div class="helper">This note will appear in the ticket's closure details and activity log.</div>
+        <div class="email-card"><div class="email-top"><div><strong>Send closure email to requester</strong><p>Optional. You can review the message before sending.</p></div><span class="toggle"></span></div></div>
+        <div class="summary"><strong>What will happen</strong><br>Ticket KBC-001266 → Closed &nbsp;·&nbsp; Internal note saved &nbsp;·&nbsp; No email requested</div>
+      </div>
+      <div class="dialog-foot"><span>Nothing changes until you confirm.</span><span class="foot-button">Cancel</span><span class="foot-button primary">Confirm closure</span></div>
+    </div>
+  </div>
+  <div class="proposal-tag">UX concept preview · not the live system</div>
+</body>
+</html>

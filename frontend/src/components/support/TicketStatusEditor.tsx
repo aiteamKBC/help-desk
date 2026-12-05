@@ -79,9 +79,9 @@ export function TicketStatusEditor({ ticketId, status, label, disabled, onConfir
             {!disabled && <ChevronDown className="h-3 w-3 text-muted-foreground" />}
           </button>
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-80 space-y-3" aria-label={`Update status for ${ticketId}`}>
+        <PopoverContent align="start" className="w-[min(32rem,calc(100vw-2rem))] space-y-4 rounded-2xl p-5" aria-label={`Update status for ${ticketId}`}>
           <div className="text-sm font-semibold">Update status · {ticketId}</div>
-          <div className="flex gap-2" role="group" aria-label="New ticket status">
+          <div className="flex flex-wrap gap-2" role="group" aria-label="New ticket status">
             {(["Open", "Pending", "Closed"] as const).map((value) => (
               <Button key={value} type="button" size="sm" variant={nextStatus === value ? "default" : "outline"}
                 aria-pressed={nextStatus === value} disabled={saving} onClick={() => setNextStatus(value)}>
@@ -89,8 +89,8 @@ export function TicketStatusEditor({ ticketId, status, label, disabled, onConfir
               </Button>
             ))}
           </div>
-          <Textarea aria-label="Reason for status change" placeholder="Add a short internal note (required)"
-            value={note} onChange={(event) => setNote(event.target.value)} disabled={saving} />
+          <Textarea aria-label="Reason for status change" placeholder="Add an internal note (required)"
+            className="min-h-36 resize-y" value={note} onChange={(event) => setNote(event.target.value)} disabled={saving} />
           {nextStatus === "Closed" && <p className="text-xs text-muted-foreground">Closing follows the ticket's usual notification workflow.</p>}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <div className="flex justify-end gap-2">

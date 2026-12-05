@@ -1,0 +1,51 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { TicketClosureDetailsDialog } from "@/components/support/TicketClosureDetailsDialog";
+
+const detail = {
+  ticket: {
+    id: "KBC-TEST",
+    status: "Closed",
+    statusReason: "Closed via Agent",
+    closedAt: "2026-12-05T12:00:00Z",
+    resolvedBy: { name: "Support Admin" },
+  },
+  history: [
+    { id: 10, eventType: "internal_note", actorLabel: "Support Admin", payload: { note: "Later follow-up note" }, createdAt: "2026-12-05T12:05:00Z" },
+    { id: 9, eventType: "closure_email_requested", actorLabel: "Support Admin", payload: { subject: "Resolved", message: "Your ticket is closed" }, createdAt: "2026-12-05T12:00:02Z" },
+    { id: 8, eventType: "internal_note", actorLabel: "Support Admin", payload: { note: "Fixed the login problem" }, createdAt: "2026-12-05T12:00:01Z" },
+    { id: 7, eventType: "status_changed", actorLabel: "Support Admin", payload: { from: "Pending", to: "Closed" }, createdAt: "2026-12-05T12:00:00Z" },
+    { id: 6, eventType: "internal_note", actorLabel: "Other Admin", payload: { note: "Earlier note" }, createdAt: "2026-12-05T11:30:00Z" },
+  ],
+};
+
+it("shows the note and email choice recorded with the latest closure", async () => {
+  const onClose = vi.fn();
+  const onViewActivity = vi.fn();
+  const loadTicket = vi.fn(async () => detail);
+  render(<TicketClosureDetailsDialog ticketId="KBC-TEST" onClose={onClose} loadTicket={loadTicket} onViewActivity={onViewActivity} />);
+
+  expect(await screen.findByText("Fixed the login problem")).toBeInTheDocument();
+  expect(screen.getByText("Closure email queued")).toBeInTheDocument();
+  expect(screen.getByText("Your ticket is closed")).toBeInTheDocument();
+  expect(screen.queryByText("Later follow-up note")).not.toBeInTheDocument();
+  expect(loadTicket).toHaveBeenCalledWith("KBC-TEST");
+
+  fireEvent.click(screen.getByRole("button", { name: "View full activity" }));
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(onViewActivity).toHaveBeenCalledWith("KBC-TEST");
+});
+
+it("does not present an unrelated note or claim that an email was skipped", async () => {
+  const laterNoteDetail = {
+    ...detail,
+    history: [
+      { id: 3, eventType: "internal_note", actorLabel: "Support Admin", payload: { note: "Later note" }, createdAt: "2026-12-05T12:03:00Z" },
+      { id: 2, eventType: "status_changed", actorLabel: "Support Admin", payload: { to: "Closed" }, createdAt: "2026-12-05T12:00:00Z" },
+    ],
+  };
+  render(<TicketClosureDetailsDialog ticketId="KBC-TEST" onClose={vi.fn()} loadTicket={async () => laterNoteDetail} onViewActivity={vi.fn()} />);
+
+  expect(await screen.findByText("No closing note recorded.")).toBeInTheDocument();
+  expect(screen.getByText("No closure email record")).toBeInTheDocument();
+  expect(screen.queryByText("Later note")).not.toBeInTheDocument();
+});

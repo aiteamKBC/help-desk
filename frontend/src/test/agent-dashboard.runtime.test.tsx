@@ -529,6 +529,13 @@ describe("AgentDashboard runtime", () => {
         detail = { ...detail, ticket: { ...detail.ticket, status: body.status, statusReason: body.statusReason } };
         return new Response(JSON.stringify(detail), { status: 200 });
       }
+      if (url === "/api/admin/tickets/KBC-000001" && (!init?.method || init.method === "GET")) {
+        return new Response(JSON.stringify({ ...detail, history: [
+          { id: 3, eventType: "closure_email_skipped", actorLabel: "Ayman Badewi", payload: { send: false }, createdAt: "2026-06-14T10:00:02.000Z" },
+          { id: 2, eventType: "internal_note", actorLabel: "Ayman Badewi", payload: { note: "Issue resolved" }, createdAt: "2026-06-14T10:00:01.000Z" },
+          { id: 1, eventType: "status_changed", actorLabel: "Ayman Badewi", payload: { from: "Open", to: "Closed" }, createdAt: "2026-06-14T10:00:00.000Z" },
+        ] }), { status: 200 });
+      }
       if (url.startsWith("/api/admin/tickets") && !url.includes("/metrics")) {
         return new Response(JSON.stringify({ tickets: [detail.ticket] }), { status: 200 });
       }
@@ -549,6 +556,10 @@ describe("AgentDashboard runtime", () => {
       closureNotification: { send: false, subject: "", message: "" },
     }]));
     await waitFor(() => expect(screen.getByRole("button", { name: "Change status for KBC-000001" })).toHaveTextContent("Closed"));
+    expect(screen.queryByRole("heading", { name: "Ticket KBC-000001" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "View closure details for KBC-000001" }));
+    expect(await screen.findByText("Issue resolved")).toBeInTheDocument();
+    expect(screen.getByText("No closure email requested")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Ticket KBC-000001" })).not.toBeInTheDocument();
   });
 

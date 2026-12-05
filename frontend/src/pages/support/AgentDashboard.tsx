@@ -96,6 +96,7 @@ import {
 import { SupportLayout } from "@/components/support/SupportLayout";
 import { StatusBadge } from "@/components/support/StatusBadge";
 import { TicketStatusEditor } from "@/components/support/TicketStatusEditor";
+import { TicketClosureDetailsDialog } from "@/components/support/TicketClosureDetailsDialog";
 import { CloseTicketDialog, type ClosureNotificationInput } from "@/components/support/CloseTicketDialog";
 import {
   clearAdminSession,
@@ -1475,6 +1476,7 @@ const AgentDashboard = () => {
   const [draftSlaStatus, setDraftSlaStatus] = useState<TicketSummary["slaStatus"]>("Pending Review");
   const [notes, setNotes] = useState("");
   const [standardCloseDialogOpen, setStandardCloseDialogOpen] = useState(false);
+  const [closureDetailsTicketId, setClosureDetailsTicketId] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isAgentsLoading, setIsAgentsLoading] = useState(true);
   const [isOpening, setIsOpening] = useState(false);
@@ -7758,6 +7760,14 @@ const AgentDashboard = () => {
                             <div className="mt-2 text-xs text-muted-foreground">
                               {getDisplayedTicketStatusReason(ticket)}
                             </div>
+                            {ticket.status === "Closed" ? (
+                              <Button type="button" size="sm" variant="link" className="mt-1 h-8 px-2 text-xs"
+                                aria-label={`View closure details for ${ticket.id}`}
+                                onClick={(event) => { event.stopPropagation(); setClosureDetailsTicketId(ticket.id); }}
+                                onKeyDown={(event) => event.stopPropagation()}>
+                                View closure details
+                              </Button>
+                            ) : null}
                           </td>
                         ) : (
                           <>
@@ -7765,6 +7775,14 @@ const AgentDashboard = () => {
                               <TicketStatusEditor ticketId={ticket.id} status={ticket.status} label={getDisplayedTicketStatus(ticket)}
                                 disabled={!hasFullAdminAccess || Boolean(ticket.isArchived)}
                                 onConfirm={(status, note, closureNotification) => updateDashboardTicketStatus(ticket, status, note, closureNotification)} />
+                              {ticket.status === "Closed" ? (
+                                <Button type="button" size="sm" variant="link" className="mt-1 h-8 px-2 text-xs"
+                                  aria-label={`View closure details for ${ticket.id}`}
+                                  onClick={(event) => { event.stopPropagation(); setClosureDetailsTicketId(ticket.id); }}
+                                  onKeyDown={(event) => event.stopPropagation()}>
+                                  View closure details
+                                </Button>
+                              ) : null}
                             </td>
                             <td className={cn(dashboardCellClassName, "text-muted-foreground")}>{getDisplayedTicketStatusReason(ticket)}</td>
                           </>
@@ -9407,7 +9425,7 @@ const AgentDashboard = () => {
       <Sheet open={!!activeTicketId} onOpenChange={(open) => !open && closePanel()}>
         <SheetContent className={cn(
           "w-full overflow-y-auto",
-          isActiveCoverageTicket || isActiveStandardDocumentationTicket ? "sm:max-w-6xl" : "sm:max-w-3xl",
+          isActiveCoverageTicket || isActiveStandardDocumentationTicket ? "sm:max-w-6xl" : "sm:max-w-5xl",
         )}>
           {isOpening ? (
             <div className="h-full min-h-[300px] flex items-center justify-center gap-2 text-sm text-muted-foreground">
@@ -9944,6 +9962,15 @@ const AgentDashboard = () => {
           )}
         </SheetContent>
       </Sheet>
+
+      {closureDetailsTicketId ? (
+        <TicketClosureDetailsDialog
+          ticketId={closureDetailsTicketId}
+          onClose={() => setClosureDetailsTicketId("")}
+          loadTicket={fetchTicketDetail}
+          onViewActivity={(ticketId) => void openTicket(ticketId, "activity")}
+        />
+      ) : null}
 
       <Dialog open={Boolean(attachmentPopupTicket)} onOpenChange={(open) => !open && closeAttachmentPopup()}>
         <DialogContent className="max-w-2xl">
