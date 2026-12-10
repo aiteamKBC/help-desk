@@ -2143,6 +2143,7 @@ const AgentDashboard = () => {
         .map((agent) => ({
           value: buildDashboardAssignedAgentFilterValue(agent.id),
           label: getAgentDisplayName(agent),
+          searchText: `${agent.username} ${agent.email || ""}`,
         }))
       : []),
   ];
@@ -7229,21 +7230,11 @@ const AgentDashboard = () => {
                     </div>
                   ) : null}
                   <div className="w-full sm:w-[200px]">
-                    <Select
+                    <SearchableDashboardAssignedFilter
                       value={dashboardAssignedFilter}
-                      onValueChange={(value) => setDashboardAssignedFilter(value as DashboardAssignedFilter)}
-                    >
-                      <SelectTrigger aria-label="Filter tickets by assigned agent">
-                        <SelectValue placeholder="Assigned To" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {dashboardAgentFilterOptions.map((option) => (
-                          <SelectItem key={option.value} value={option.value}>
-                            {option.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      options={dashboardAgentFilterOptions}
+                      onChange={setDashboardAssignedFilter}
+                    />
                   </div>
                   <div className="w-full sm:w-[190px]">
                     <Popover>
@@ -10680,6 +10671,69 @@ const AgentStatusLabel = ({
         {agentStatus}
       </span>
     </div>
+  );
+};
+
+const SearchableDashboardAssignedFilter = ({
+  value,
+  options,
+  onChange,
+}: {
+  value: DashboardAssignedFilter;
+  options: Array<{ value: DashboardAssignedFilter; label: string; searchText?: string }>;
+  onChange: (value: DashboardAssignedFilter) => void;
+}) => {
+  const [open, setOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const selectedLabel = options.find((option) => option.value === value)?.label || "Assigned To";
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          role="combobox"
+          aria-expanded={open}
+          aria-label="Filter tickets by assigned agent"
+          className="flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
+        >
+          <span className="truncate">{selectedLabel}</span>
+          <ChevronDown className="h-4 w-4 shrink-0 opacity-50" aria-hidden />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        className="w-[min(22rem,calc(100vw-2rem))] p-0"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          searchInputRef.current?.focus();
+        }}
+      >
+        <Command label="Search assigned-agent filter">
+          <CommandInput
+            ref={searchInputRef}
+            placeholder="Search agent by name or email..."
+            aria-label="Search assigned-agent filter"
+          />
+          <CommandList>
+            <CommandEmpty>No matching agent.</CommandEmpty>
+            {options.map((option) => (
+              <CommandItem
+                key={option.value}
+                value={`${option.label} ${option.searchText || ""} ${option.value}`}
+                onSelect={() => {
+                  onChange(option.value);
+                  setOpen(false);
+                }}
+              >
+                <Check className={cn("mr-2 h-4 w-4", value === option.value ? "opacity-100" : "opacity-0")} aria-hidden />
+                <span className="min-w-0 truncate">{option.label}</span>
+              </CommandItem>
+            ))}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
   );
 };
 

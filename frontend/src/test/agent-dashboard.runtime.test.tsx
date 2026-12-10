@@ -1127,7 +1127,7 @@ describe("AgentDashboard runtime", () => {
   it.each([
     ["Ai Team", "ai_team", "AI Team", "KBC-000007"],
     ["Curriculum Team", "curriculum", "Curriculum", "KBC-000006"],
-  ])("assigns %s tickets through a dropdown with search above eligible members", async (teamLabel, teamKey, subcategory, ticketId) => {
+  ])("assigns and filters %s tickets through searchable dropdowns", async (teamLabel, teamKey, subcategory, ticketId) => {
     const originalFetch = globalThis.fetch;
     let teamTicket = {
       ...dashboardPayload.tickets.tickets[0],
@@ -1209,6 +1209,25 @@ describe("AgentDashboard runtime", () => {
     await waitFor(() => expect(assignments).toEqual([77]));
     await waitFor(() => expect(within(screen.getByText(ticketId).closest("tr")!).getByText("Assigned to Osama")).toBeInTheDocument());
     expect(screen.getByRole("combobox", { name: `Assign ticket ${ticketId}` })).toHaveTextContent("Osama");
+
+    const filterTrigger = screen.getByRole("combobox", { name: "Filter tickets by assigned agent" });
+    fireEvent.click(filterTrigger);
+    fireEvent.change(screen.getByRole("combobox", { name: "Search assigned-agent filter" }), { target: { value: "osama@" } });
+    expect(await screen.findByRole("option", { name: "Osama" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Aya Khater" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("option", { name: "Osama" }));
+    expect(filterTrigger).toHaveTextContent("Osama");
+    expect(await screen.findByText(ticketId)).toBeInTheDocument();
+
+    fireEvent.click(filterTrigger);
+    fireEvent.change(screen.getByRole("combobox", { name: "Search assigned-agent filter" }), { target: { value: "aya.khater@" } });
+    fireEvent.click(await screen.findByRole("option", { name: "Aya Khater" }));
+    expect(await screen.findByText("No tickets are currently assigned to Aya Khater.")).toBeInTheDocument();
+    expect(screen.queryByText(ticketId)).not.toBeInTheDocument();
+
+    fireEvent.click(filterTrigger);
+    fireEvent.click(await screen.findByRole("option", { name: `All ${teamLabel} Tickets` }));
+    expect(await screen.findByText(ticketId)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("combobox", { name: `Assign ticket ${ticketId}` }));
     fireEvent.change(screen.getByPlaceholderText("Search name or email..."), { target: { value: "aya.khater@" } });
