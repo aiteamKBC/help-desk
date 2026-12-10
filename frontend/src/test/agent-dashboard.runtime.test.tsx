@@ -1124,14 +1124,16 @@ describe("AgentDashboard runtime", () => {
     expect(within(curriculumPanel).queryByText("KBC-000001")).not.toBeInTheDocument();
   });
 
-  it("assigns AI Team tickets from their row only to eligible team members", async () => {
+  it.each([
+    ["Ai Team", "ai_team", "AI Team", "KBC-000007"],
+    ["Curriculum Team", "curriculum", "Curriculum", "KBC-000006"],
+  ])("assigns %s tickets by clicking the assignee badge and searching eligible members", async (teamLabel, teamKey, subcategory, ticketId) => {
     const originalFetch = globalThis.fetch;
-    const ticketId = "KBC-000007";
-    let aiTicket = {
+    let teamTicket = {
       ...dashboardPayload.tickets.tickets[0],
       id: ticketId,
-      assignedTeam: "Ai Team",
-      technicalSubcategory: "AI Team",
+      assignedTeam: teamLabel,
+      technicalSubcategory: subcategory,
       status: "Pending",
       assignedAgentId: null as number | null,
       assignedAgentName: "Unassigned",
@@ -1143,7 +1145,14 @@ describe("AgentDashboard runtime", () => {
       username: "osama",
       fullName: "Osama",
       email: "osama@kentbusinesscollege.com",
-      teamAccessKeys: ["ai_team"],
+      teamAccessKeys: [teamKey],
+    };
+    const aya = {
+      ...osama,
+      id: 78,
+      username: "aya.khater",
+      fullName: "Aya Khater",
+      email: "aya.khater@kentbusinesscollege.com",
     };
     const assignments: Array<number | null> = [];
 
@@ -1151,52 +1160,57 @@ describe("AgentDashboard runtime", () => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (url.includes("/api/admin/teams")) {
         return new Response(JSON.stringify({ teams: [{
-          id: 8, key: "ai_team", name: "Ai Team", assignedTeam: "Ai Team", label: "Ai Team",
-          receiverAccessMetadataKey: "team_access:ai_team", isActive: true,
+          id: 8, key: teamKey, name: teamLabel, assignedTeam: teamLabel, label: teamLabel,
+          receiverAccessMetadataKey: `team_access:${teamKey}`, isActive: true,
         }] }), { status: 200 });
       }
       if (url.includes("/api/admin/accounts")) {
         return new Response(JSON.stringify({
-          accounts: [...dashboardPayload.accounts.accounts, osama],
-          agents: [...dashboardPayload.accounts.agents, osama],
+          accounts: [...dashboardPayload.accounts.accounts, osama, aya],
+          agents: [...dashboardPayload.accounts.agents, osama, aya],
         }), { status: 200 });
       }
       if (url.includes(`/api/admin/tickets/${ticketId}`) && init?.method === "PATCH") {
         const assignedAgentId = (JSON.parse(String(init.body)) as { assignedAgentId: number | null }).assignedAgentId;
         assignments.push(assignedAgentId);
-        aiTicket = {
-          ...aiTicket,
+        teamTicket = {
+          ...teamTicket,
           assignedAgentId,
           assignedAgentName: assignedAgentId === osama.id ? osama.fullName : "Unassigned",
           assignedAgentUsername: assignedAgentId === osama.id ? osama.username : "",
         };
-        return new Response(JSON.stringify({ ticket: aiTicket, history: [], attachments: [] }), { status: 200 });
+        return new Response(JSON.stringify({ ticket: teamTicket, history: [], attachments: [] }), { status: 200 });
       }
       if (url.includes("/api/admin/tickets/metrics")) {
-        return new Response(JSON.stringify(buildDashboardMetricsPayload([aiTicket])), { status: 200 });
+        return new Response(JSON.stringify(buildDashboardMetricsPayload([teamTicket])), { status: 200 });
       }
       if (url.includes("/api/admin/tickets")) {
-        return new Response(JSON.stringify({ tickets: [aiTicket] }), { status: 200 });
+        return new Response(JSON.stringify({ tickets: [teamTicket] }), { status: 200 });
       }
       return originalFetch(input, init);
     }) as typeof fetch;
 
-    render(<MemoryRouter initialEntries={["/admin?view=team:ai_team"]}><AgentDashboard /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={[`/admin?view=team:${teamKey}`]}><AgentDashboard /></MemoryRouter>);
 
     const assignTrigger = await screen.findByRole("combobox", { name: `Assign ticket ${ticketId}` });
     expect(screen.getByRole("columnheader", { name: /Assigned Agent/i })).toBeInTheDocument();
+    expect(assignTrigger).toHaveTextContent("Awaiting pickup");
     expect(assignTrigger).not.toBeDisabled();
-    fireEvent.pointerDown(assignTrigger, { button: 0, ctrlKey: false, pointerType: "mouse" });
-    expect(assignTrigger).toHaveAttribute("data-state", "open");
-    expect(await screen.findByRole("listbox")).toHaveTextContent("Osama");
+    fireEvent.click(assignTrigger);
+    expect(await screen.findByRole("option", { name: "Aya Khater" })).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("Search name or email..."), { target: { value: "os" } });
     expect(await screen.findByRole("option", { name: "Osama" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Aya Khater" })).not.toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Test Test" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("option", { name: "Osama" }));
 
     await waitFor(() => expect(assignments).toEqual([77]));
-    await waitFor(() => expect(screen.getByRole("combobox", { name: `Assign ticket ${ticketId}` })).toHaveTextContent("Osama"));
+    await waitFor(() => expect(within(screen.getByText(ticketId).closest("tr")!).getByText("Assigned to Osama")).toBeInTheDocument());
 
-    fireEvent.pointerDown(screen.getByRole("combobox", { name: `Assign ticket ${ticketId}` }), { button: 0, ctrlKey: false, pointerType: "mouse" });
+    fireEvent.click(screen.getByRole("combobox", { name: `Assign ticket ${ticketId}` }));
+    fireEvent.change(screen.getByPlaceholderText("Search name or email..."), { target: { value: "aya.khater@" } });
+    expect(await screen.findByRole("option", { name: "Aya Khater" })).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("Search name or email..."), { target: { value: "" } });
     fireEvent.click(await screen.findByRole("option", { name: "Unassigned" }));
     await waitFor(() => expect(assignments).toEqual([77, null]));
   });

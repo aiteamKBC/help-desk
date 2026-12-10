@@ -18,13 +18,18 @@ The backend now runs on Django and keeps the support desk API under `/api/...`.
 
 ## Django Setup
 
-For day-to-day development, starting the frontend dev server is now enough because Vite will auto-start Django on `127.0.0.1:3001` when `backend/.venv` is available.
+For day-to-day development, run `npm.cmd run dev` from `frontend` in PowerShell. Vite serves the site at `http://localhost:3000` and starts Django at `http://127.0.0.1:8000` when `backend/.venv` is available. Open `http://localhost:3000/admin` to sign in.
+
+```powershell
+cd frontend
+npm.cmd run dev
+```
 
 ```powershell
 cd backend
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
-.venv\Scripts\python manage.py runserver 127.0.0.1:3001
+.venv\Scripts\python manage.py runserver 127.0.0.1:8000
 ```
 
 If you want to run Django by itself, the command above still works.

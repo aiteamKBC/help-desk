@@ -80,6 +80,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -2368,14 +2369,6 @@ const AgentDashboard = () => {
   const shouldShowDashboardRelatedPersonColumn = (
     isLearningPlanCoverageSection
     || dashboardDisplayedTickets.some(shouldShowDashboardRelatedPersonSummary)
-  );
-  const isAiTeamDashboardView = Boolean(
-    isCustomTeamDashboardView
-    && [
-      selectedDashboardTeamPolicy?.key,
-      selectedDashboardTeamPolicy?.label,
-      selectedDashboardTeamPolicy?.assignedTeam,
-    ].some((value) => compactConsoleSearchValue(value) === "aiteam"),
   );
   const dashboardTableHeadings = useCompactDashboardTable
     ? [
@@ -7644,6 +7637,17 @@ const AgentDashboard = () => {
                       ticket.technicalSubcategory === "AI Team"
                       && (ticket.aiTeamRequest?.personName || ticket.aiTeamPersonName || "").trim(),
                     );
+                    const assignedAgentBadge = (
+                      <AssignedAgentBadge
+                        assignedAgentId={ticket.assignedAgentId}
+                        assignedAgentName={ticket.assignedAgentName}
+                        statusReason={ticket.statusReason}
+                        documentation={ticket.documentation}
+                        pendingEscalationNotification={ticket.pendingEscalationNotification}
+                        latestEscalationClosure={ticket.latestEscalationClosure}
+                        latestTransferDecision={ticket.latestTransferDecision}
+                      />
+                    );
 
                     return (
                       <tr
@@ -7810,43 +7814,22 @@ const AgentDashboard = () => {
                           </>
                         )}
                         <td className={dashboardCellClassName}>
-                            <AssignedAgentBadge
-                              assignedAgentId={ticket.assignedAgentId}
-                              assignedAgentName={ticket.assignedAgentName}
-                              statusReason={ticket.statusReason}
-                              documentation={ticket.documentation}
-                              pendingEscalationNotification={ticket.pendingEscalationNotification}
-                              latestEscalationClosure={ticket.latestEscalationClosure}
-                              latestTransferDecision={ticket.latestTransferDecision}
-                            />
-                            {isAiTeamDashboardView && canAssignTickets && ticket.status !== "Closed" && !ticket.isArchived ? (
-                              <div className="mt-1" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
-                                <Select
-                                  value={ticket.assignedAgentId ? String(ticket.assignedAgentId) : "unassigned"}
-                                  onValueChange={(value) => void assignDashboardTicket(ticket, value === "unassigned" ? null : Number(value))}
+                            {canAssignTickets && ticket.status !== "Closed" && !ticket.isArchived ? (
+                              <div onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+                                <SearchableTicketAssignee
+                                  ticketId={ticket.id}
+                                  assignedAgentId={ticket.assignedAgentId}
+                                  teamLabel={getTicketRoutingPolicy(ticket).label}
+                                  agents={sortedAgents.filter((agent) => canReceiveTicketAssignment(agent, ticket))}
                                   disabled={Boolean(assigningTicketId)}
+                                  onAssign={(agentId) => void assignDashboardTicket(ticket, agentId)}
                                 >
-                                  <SelectTrigger className="h-8 w-full min-w-[140px] text-xs" aria-label={`Assign ticket ${ticket.id}`}>
-                                    <SelectValue placeholder="Choose assignee" />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="unassigned">Unassigned</SelectItem>
-                                    {ticket.assignedAgentId && !sortedAgents.some((agent) => (
-                                      agent.id === ticket.assignedAgentId && canReceiveTicketAssignment(agent, ticket)
-                                    )) ? (
-                                      <SelectItem value={String(ticket.assignedAgentId)} disabled>
-                                        {ticket.assignedAgentName || "Current assignee"}
-                                      </SelectItem>
-                                    ) : null}
-                                    {sortedAgents.filter((agent) => canReceiveTicketAssignment(agent, ticket)).map((agent) => (
-                                      <SelectItem key={agent.id} value={String(agent.id)}>{getAgentDisplayName(agent)}</SelectItem>
-                                    ))}
-                                  </SelectContent>
-                                </Select>
+                                  {assignedAgentBadge}
+                                </SearchableTicketAssignee>
                               </div>
-                            ) : null}
+                            ) : assignedAgentBadge}
                             {!ticket.assignedAgentId && ticket.status !== "Closed" && !ticket.isArchived
-                              && (!isAiTeamDashboardView || !canAssignTickets)
+                              && (!canAssignTickets || !isCustomTeamDashboardView)
                               && signedInAgent && canReceiveTicketAssignment(signedInAgent, ticket) ? (
                               <div className="mt-1" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
                                 <Button type="button" size="sm" variant="outline" disabled={Boolean(claimingTicketId)}
@@ -10700,6 +10683,84 @@ const AgentStatusLabel = ({
         {agentStatus}
       </span>
     </div>
+  );
+};
+
+const SearchableTicketAssignee = ({
+  ticketId,
+  assignedAgentId,
+  teamLabel,
+  agents,
+  disabled,
+  onAssign,
+  children,
+}: {
+  ticketId: string;
+  assignedAgentId: number | null;
+  teamLabel: string;
+  agents: AdminAgent[];
+  disabled: boolean;
+  onAssign: (agentId: number | null) => void;
+  children: ReactNode;
+}) => {
+  const [open, setOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  function selectAssignee(agentId: number | null) {
+    setOpen(false);
+    onAssign(agentId);
+  }
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          role="combobox"
+          aria-expanded={open}
+          aria-label={`Assign ticket ${ticketId}`}
+          disabled={disabled}
+          title={`Choose a ${teamLabel} assignee`}
+          className="inline-flex max-w-full items-center gap-1 rounded-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-wait"
+        >
+          {children}
+          <Search className="h-3.5 w-3.5 shrink-0 opacity-60" aria-hidden />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        className="w-[min(22rem,calc(100vw-2rem))] p-0"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          searchInputRef.current?.focus();
+        }}
+      >
+        <Command>
+          <CommandInput
+            ref={searchInputRef}
+            placeholder="Search name or email..."
+            aria-label={`Search assignee for ${ticketId}`}
+          />
+          <CommandList>
+            <CommandEmpty>No matching {teamLabel} member.</CommandEmpty>
+            <CommandItem value="Unassigned" onSelect={() => selectAssignee(null)}>
+              <Check className={cn("mr-2 h-4 w-4", assignedAgentId === null ? "opacity-100" : "opacity-0")} aria-hidden />
+              Unassigned
+            </CommandItem>
+            {agents.map((agent) => (
+              <CommandItem
+                key={agent.id}
+                value={`${getAgentDisplayName(agent)} ${agent.username} ${agent.email || ""} ${agent.id}`}
+                onSelect={() => selectAssignee(agent.id)}
+              >
+                <Check className={cn("mr-2 h-4 w-4", assignedAgentId === agent.id ? "opacity-100" : "opacity-0")} aria-hidden />
+                <span className="min-w-0 truncate">{getAgentDisplayName(agent)}</span>
+              </CommandItem>
+            ))}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
   );
 };
 

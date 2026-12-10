@@ -7,12 +7,12 @@ import { componentTagger } from "lovable-tagger";
 
 const DEV_HOST = "127.0.0.1";
 const FRONTEND_PORT = 3000;
-const requestedBackendPort = Number(process.env.SUPPORT_BACKEND_PORT || 3001);
+const requestedBackendPort = Number(process.env.SUPPORT_BACKEND_PORT || 8000);
 const configuredBackendPort = Number.isInteger(requestedBackendPort)
   && requestedBackendPort > 0
   && requestedBackendPort < 65536
   ? requestedBackendPort
-  : 3001;
+  : 8000;
 const BACKEND_PORT_CANDIDATES = [configuredBackendPort];
 let backendUrl = `http://${DEV_HOST}:${configuredBackendPort}`;
 const BACKEND_ROOT = path.resolve(__dirname, "../backend");
@@ -64,7 +64,7 @@ function stopManagedBackend() {
     if (process.platform === "win32") {
       execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" });
     } else {
-      managedBackendProcess.kill("SIGTERM");
+      managedBackendProcess?.kill("SIGTERM");
     }
   } catch {
     // Ignore shutdown errors because the process may have already exited.
@@ -135,7 +135,7 @@ async function ensureBackendReady() {
 
     registerBackendCleanup();
 
-    if (await waitForBackendReady(5000)) {
+    if (await waitForBackendReady(30000)) {
       return;
     }
 
@@ -157,6 +157,7 @@ export default defineConfig(async ({ mode, command }) => {
     server: {
       host: DEV_HOST,
       port: FRONTEND_PORT,
+      strictPort: true,
       hmr: {
         overlay: false,
       },

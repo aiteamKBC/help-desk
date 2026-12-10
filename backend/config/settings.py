@@ -13,8 +13,8 @@ LOCAL_ALLOWED_HOSTS = ["127.0.0.1", "localhost", "testserver"]
 LOCAL_CSRF_TRUSTED_ORIGINS = [
     "http://127.0.0.1:3000",
     "http://localhost:3000",
-    "http://127.0.0.1:3001",
-    "http://localhost:3001",
+    "http://127.0.0.1:8000",
+    "http://localhost:8000",
 ]
 
 ALLOWED_HOSTS = get_env_list("DJANGO_ALLOWED_HOSTS", ",".join(LOCAL_ALLOWED_HOSTS))
