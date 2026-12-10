@@ -1382,6 +1382,7 @@ const AgentDashboard = () => {
   const [activeTicketTab, setActiveTicketTab] = useState<TicketDetailTab>("conversation");
   const [activeDetail, setActiveDetail] = useState<TicketDetailResponse | null>(null);
   const [claimingTicketId, setClaimingTicketId] = useState("");
+  const [assigningTicketId, setAssigningTicketId] = useState("");
   const [consoleCaseScope, setConsoleCaseScope] = useState<"my" | "all">(initialConsoleDeepLink.scope);
   const [consoleQueueTab, setConsoleQueueTab] = useState<"open" | "closed">(initialConsoleDeepLink.queueTab);
   const [consoleSearch, setConsoleSearch] = useState("");
@@ -2376,7 +2377,6 @@ const AgentDashboard = () => {
       selectedDashboardTeamPolicy?.assignedTeam,
     ].some((value) => compactConsoleSearchValue(value) === "aiteam"),
   );
-  const shouldShowDashboardAssignedAgentColumn = !isAiTeamDashboardView;
   const dashboardTableHeadings = useCompactDashboardTable
     ? [
         "Ticket",
@@ -2384,7 +2384,7 @@ const AgentDashboard = () => {
         ...(shouldShowDashboardRelatedPersonColumn ? ["Related Person"] : []),
         "Category",
         "Status",
-        ...(shouldShowDashboardAssignedAgentColumn ? ["Assigned Agent"] : []),
+        "Assigned Agent",
         "Created",
         "SLA",
         "Attachment",
@@ -2398,19 +2398,15 @@ const AgentDashboard = () => {
         "Category",
         "Status",
         "Status Reason",
-        ...(shouldShowDashboardAssignedAgentColumn ? ["Assigned Agent"] : []),
+        "Assigned Agent",
         "Created",
         "SLA",
         "Attachment",
         "Actions",
       ];
   const dashboardCompactColumnWidths = shouldShowDashboardRelatedPersonColumn
-    ? shouldShowDashboardAssignedAgentColumn
-      ? ["10%", "11%", "10%", "10%", "11.5%", "9.5%", "9%", "8%", "9.5%", "11.5%"]
-      : ["11%", "13%", "12%", "11%", "12.5%", "10%", "8.5%", "10%", "12%"]
-    : shouldShowDashboardAssignedAgentColumn
-      ? ["11%", "15%", "11%", "12.5%", "11%", "10%", "8.5%", "9%", "12%"]
-      : ["13%", "18%", "12%", "13%", "11%", "10%", "10%", "13%"];
+    ? ["10%", "11%", "10%", "10%", "11.5%", "9.5%", "9%", "8%", "9.5%", "11.5%"]
+    : ["11%", "15%", "11%", "12.5%", "11%", "10%", "8.5%", "9%", "12%"];
   const dashboardTableMinWidthClassName = dashboardCompactColumnWidths.length >= 10
     ? "min-w-[1040px]"
     : dashboardCompactColumnWidths.length === 9
@@ -6832,6 +6828,32 @@ const AgentDashboard = () => {
     toast.success(`Ticket ${ticket.id} changed to ${payload.ticket.status}`);
   }
 
+  async function assignDashboardTicket(ticket: TicketSummary, assignedAgentId: number | null) {
+    if (!canAssignTickets || ticket.isArchived || ticket.status === "Closed" || assigningTicketId) return;
+    if (ticket.assignedAgentId === assignedAgentId) return;
+
+    setAssigningTicketId(ticket.id);
+    try {
+      const response = await submitAdminTicketUpdate(ticket.id, { assignedAgentId });
+      const payload = (await response.json().catch(() => null)) as DetailResponse | null;
+      if (!response.ok || !payload?.ticket) {
+        if (response.status === 401 || response.status === 403) await reconcileAdminAuthorizationFailure();
+        throw new Error(payload?.message || "Could not assign this ticket.");
+      }
+      syncDetailAcrossViews(payload);
+      void loadDashboardTicketPage({ silent: true });
+      void loadDashboardMetrics({ silent: true });
+      toast.success(assignedAgentId
+        ? `Ticket ${ticket.id} assigned to ${payload.ticket.assignedAgentName}.`
+        : `Ticket ${ticket.id} is unassigned.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not assign this ticket.");
+      void loadDashboardTicketPage({ silent: true });
+    } finally {
+      setAssigningTicketId("");
+    }
+  }
+
   async function claimTicket(ticket: TicketSummary) {
     if (claimingTicketId || ticket.assignedAgentId || ticket.status === "Closed" || ticket.isArchived) return;
     setClaimingTicketId(ticket.id);
@@ -7787,8 +7809,7 @@ const AgentDashboard = () => {
                             <td className={cn(dashboardCellClassName, "text-muted-foreground")}>{getDisplayedTicketStatusReason(ticket)}</td>
                           </>
                         )}
-                        {shouldShowDashboardAssignedAgentColumn ? (
-                          <td className={dashboardCellClassName}>
+                        <td className={dashboardCellClassName}>
                             <AssignedAgentBadge
                               assignedAgentId={ticket.assignedAgentId}
                               assignedAgentName={ticket.assignedAgentName}
@@ -7798,7 +7819,35 @@ const AgentDashboard = () => {
                               latestEscalationClosure={ticket.latestEscalationClosure}
                               latestTransferDecision={ticket.latestTransferDecision}
                             />
-                            {!ticket.assignedAgentId && ticket.status !== "Closed" && !ticket.isArchived && canUseTicketReceiving ? (
+                            {isAiTeamDashboardView && canAssignTickets && ticket.status !== "Closed" && !ticket.isArchived ? (
+                              <div className="mt-1" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+                                <Select
+                                  value={ticket.assignedAgentId ? String(ticket.assignedAgentId) : "unassigned"}
+                                  onValueChange={(value) => void assignDashboardTicket(ticket, value === "unassigned" ? null : Number(value))}
+                                  disabled={Boolean(assigningTicketId)}
+                                >
+                                  <SelectTrigger className="h-8 w-full min-w-[140px] text-xs" aria-label={`Assign ticket ${ticket.id}`}>
+                                    <SelectValue placeholder="Choose assignee" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="unassigned">Unassigned</SelectItem>
+                                    {ticket.assignedAgentId && !sortedAgents.some((agent) => (
+                                      agent.id === ticket.assignedAgentId && canReceiveTicketAssignment(agent, ticket)
+                                    )) ? (
+                                      <SelectItem value={String(ticket.assignedAgentId)} disabled>
+                                        {ticket.assignedAgentName || "Current assignee"}
+                                      </SelectItem>
+                                    ) : null}
+                                    {sortedAgents.filter((agent) => canReceiveTicketAssignment(agent, ticket)).map((agent) => (
+                                      <SelectItem key={agent.id} value={String(agent.id)}>{getAgentDisplayName(agent)}</SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                            ) : null}
+                            {!ticket.assignedAgentId && ticket.status !== "Closed" && !ticket.isArchived
+                              && (!isAiTeamDashboardView || !canAssignTickets)
+                              && signedInAgent && canReceiveTicketAssignment(signedInAgent, ticket) ? (
                               <div className="mt-1" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
                                 <Button type="button" size="sm" variant="outline" disabled={Boolean(claimingTicketId)}
                                   aria-label={`Claim ticket ${ticket.id}`} onClick={() => void claimTicket(ticket)}>
@@ -7809,8 +7858,7 @@ const AgentDashboard = () => {
                             {ticket.status === "Closed" && ticket.resolvedBy?.name ? (
                               <div className="mt-1 text-xs text-muted-foreground">Resolved by {ticket.resolvedBy.name}</div>
                             ) : null}
-                          </td>
-                        ) : null}
+                        </td>
                         <td className={cn(dashboardCellClassName, useCompactDashboardTable ? "text-xs align-middle" : "whitespace-nowrap")}>
                           {useCompactDashboardTable ? (
                             <>
@@ -9708,7 +9756,7 @@ const AgentDashboard = () => {
                       </div>
                       <div>
                         <Label className="mb-1.5 block">Assign Agent</Label>
-                        {!activeDetail.ticket.assignedAgentId && activeDetail.ticket.status !== "Closed" && canUseTicketReceiving && !activeTicketIsArchived ? (
+                        {!activeDetail.ticket.assignedAgentId && activeDetail.ticket.status !== "Closed" && signedInAgent && canReceiveTicketAssignment(signedInAgent, activeDetail.ticket) && !activeTicketIsArchived ? (
                           <Button type="button" size="sm" className="mb-2" disabled={Boolean(claimingTicketId)}
                             onClick={() => void claimTicket(activeDetail.ticket)}>
                             {claimingTicketId === activeDetail.ticket.id ? "Claiming..." : "Claim this ticket"}
@@ -10029,13 +10077,7 @@ const AgentDashboard = () => {
                                 if (!file.storageUrl) {
                                   return;
                                 }
-                                setAttachmentPopupPreview({
-                                  id: file.id,
-                                  name: file.name,
-                                  mimeType: file.mimeType,
-                                  size: file.size,
-                                  source: file.storageUrl,
-                                });
+                                setAttachmentPopupPreview(toAttachmentPreviewItem(file));
                               }}
                               disabled={!file.storageUrl}
                               title={file.name}
@@ -10074,6 +10116,8 @@ const AgentDashboard = () => {
 
       <AttachmentPreviewDialog
         attachment={attachmentPopupPreview}
+        imageAttachments={getNavigableRequesterImages(attachmentPopupDetail?.attachments || [])}
+        onNavigate={setAttachmentPopupPreview}
         onClose={() => setAttachmentPopupPreview(null)}
       />
 
@@ -15145,13 +15189,7 @@ const StandardDocumentationWorkspace = ({
       return;
     }
 
-    setPreviewAttachment({
-      id: file.id,
-      name: file.name,
-      mimeType: file.mimeType,
-      size: file.size,
-      source: file.storageUrl,
-    });
+    setPreviewAttachment(toAttachmentPreviewItem(file));
   }
 
   function previewDocumentationAttachment(file: CoverageCardAttachment) {
@@ -15386,6 +15424,8 @@ const StandardDocumentationWorkspace = ({
     </section>
     <AttachmentPreviewDialog
       attachment={previewAttachment}
+      imageAttachments={getNavigableRequesterImages(attachments)}
+      onNavigate={setPreviewAttachment}
       onClose={() => setPreviewAttachment(null)}
     />
     </>
@@ -15897,9 +15937,13 @@ const AttachmentThumbnail = ({ src, alt }: { src: string; alt: string }) => {
 
 const AttachmentPreviewDialog = ({
   attachment,
+  imageAttachments = [],
+  onNavigate,
   onClose,
 }: {
   attachment: AttachmentPreviewItem | null;
+  imageAttachments?: AttachmentPreviewItem[];
+  onNavigate?: (attachment: AttachmentPreviewItem) => void;
   onClose: () => void;
 }) => {
   const [previewSource, setPreviewSource] = useState("");
@@ -15910,6 +15954,17 @@ const AttachmentPreviewDialog = ({
     mimeType: previewMimeType || attachment?.mimeType || "",
     source: previewSource || attachment?.source || "",
   });
+  const imageIndex = attachment && getAttachmentPreviewKind(attachment) === "image"
+    ? imageAttachments.findIndex((image) => image.id === attachment.id && image.source === attachment.source)
+    : -1;
+  const canNavigateImages = Boolean(onNavigate) && imageAttachments.length > 1 && imageIndex >= 0;
+
+  function navigateImage(direction: -1 | 1) {
+    const nextImage = imageAttachments[imageIndex + direction];
+    if (canNavigateImages && nextImage) {
+      onNavigate?.(nextImage);
+    }
+  }
 
   useEffect(() => {
     if (!attachment?.source) {
@@ -15980,11 +16035,23 @@ const AttachmentPreviewDialog = ({
 
   return (
     <Dialog open={Boolean(attachment)} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[90vh] max-w-5xl overflow-hidden">
+      <DialogContent
+        className="max-h-[90vh] max-w-5xl overflow-hidden"
+        onKeyDown={(event) => {
+          if (!canNavigateImages || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+            return;
+          }
+          if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+            event.preventDefault();
+            navigateImage(event.key === "ArrowLeft" ? -1 : 1);
+          }
+        }}
+      >
         <DialogHeader>
           <DialogTitle className="truncate pr-8">{attachment?.name || "Attachment Preview"}</DialogTitle>
           <DialogDescription>
             {attachment?.mimeType || "Attachment"} {attachment ? `- ${formatBytes(attachment.size)}` : ""}
+            {canNavigateImages ? <span className="ml-2" aria-live="polite">Image {imageIndex + 1} of {imageAttachments.length}</span> : null}
           </DialogDescription>
         </DialogHeader>
 
@@ -16010,10 +16077,38 @@ const AttachmentPreviewDialog = ({
           </div>
         ) : attachment?.source && previewSource ? (
           previewKind === "image" ? (
-            <AttachmentImagePreview
-              src={previewSource}
-              alt={attachment.name}
-            />
+            <div className="relative min-h-0">
+              <AttachmentImagePreview
+                src={previewSource}
+                alt={attachment.name}
+              />
+              {canNavigateImages ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    className="absolute left-4 top-1/2 h-11 w-11 -translate-y-1/2 rounded-full bg-background/90 shadow-lg"
+                    onClick={() => navigateImage(-1)}
+                    disabled={imageIndex === 0}
+                    aria-label="Previous image"
+                  >
+                    <ChevronLeft className="h-6 w-6" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    className="absolute right-4 top-1/2 h-11 w-11 -translate-y-1/2 rounded-full bg-background/90 shadow-lg"
+                    onClick={() => navigateImage(1)}
+                    disabled={imageIndex === imageAttachments.length - 1}
+                    aria-label="Next image"
+                  >
+                    <ChevronRight className="h-6 w-6" />
+                  </Button>
+                </>
+              ) : null}
+            </div>
           ) : previewKind === "pdf" ? (
             <div className="overflow-hidden rounded-2xl border bg-secondary/10">
               <iframe
@@ -17271,6 +17366,23 @@ function getRequesterEvidenceAttachments(attachments: AttachmentItem[]): Attachm
       : "";
     return !nonRequesterAttachmentSources.has(source);
   });
+}
+
+function toAttachmentPreviewItem(file: AttachmentItem): AttachmentPreviewItem {
+  return {
+    id: file.id,
+    name: file.name,
+    mimeType: file.mimeType,
+    size: file.size,
+    source: file.storageUrl || "",
+  };
+}
+
+function getNavigableRequesterImages(attachments: AttachmentItem[]): AttachmentPreviewItem[] {
+  return getRequesterEvidenceAttachments(attachments)
+    .filter((file) => Boolean(file.storageUrl))
+    .map(toAttachmentPreviewItem)
+    .filter((file) => getAttachmentPreviewKind(file) === "image");
 }
 
 function getAttachmentPreviewKind(file: Pick<AttachmentPreviewItem, "mimeType" | "source"> | null | undefined) {

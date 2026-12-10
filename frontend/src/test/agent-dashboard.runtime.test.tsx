@@ -1124,6 +1124,83 @@ describe("AgentDashboard runtime", () => {
     expect(within(curriculumPanel).queryByText("KBC-000001")).not.toBeInTheDocument();
   });
 
+  it("assigns AI Team tickets from their row only to eligible team members", async () => {
+    const originalFetch = globalThis.fetch;
+    const ticketId = "KBC-000007";
+    let aiTicket = {
+      ...dashboardPayload.tickets.tickets[0],
+      id: ticketId,
+      assignedTeam: "Ai Team",
+      technicalSubcategory: "AI Team",
+      status: "Pending",
+      assignedAgentId: null as number | null,
+      assignedAgentName: "Unassigned",
+      assignedAgentUsername: "",
+    };
+    const osama = {
+      ...dashboardPayload.accounts.accounts[1],
+      id: 77,
+      username: "osama",
+      fullName: "Osama",
+      email: "osama@kentbusinesscollege.com",
+      teamAccessKeys: ["ai_team"],
+    };
+    const assignments: Array<number | null> = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/api/admin/teams")) {
+        return new Response(JSON.stringify({ teams: [{
+          id: 8, key: "ai_team", name: "Ai Team", assignedTeam: "Ai Team", label: "Ai Team",
+          receiverAccessMetadataKey: "team_access:ai_team", isActive: true,
+        }] }), { status: 200 });
+      }
+      if (url.includes("/api/admin/accounts")) {
+        return new Response(JSON.stringify({
+          accounts: [...dashboardPayload.accounts.accounts, osama],
+          agents: [...dashboardPayload.accounts.agents, osama],
+        }), { status: 200 });
+      }
+      if (url.includes(`/api/admin/tickets/${ticketId}`) && init?.method === "PATCH") {
+        const assignedAgentId = (JSON.parse(String(init.body)) as { assignedAgentId: number | null }).assignedAgentId;
+        assignments.push(assignedAgentId);
+        aiTicket = {
+          ...aiTicket,
+          assignedAgentId,
+          assignedAgentName: assignedAgentId === osama.id ? osama.fullName : "Unassigned",
+          assignedAgentUsername: assignedAgentId === osama.id ? osama.username : "",
+        };
+        return new Response(JSON.stringify({ ticket: aiTicket, history: [], attachments: [] }), { status: 200 });
+      }
+      if (url.includes("/api/admin/tickets/metrics")) {
+        return new Response(JSON.stringify(buildDashboardMetricsPayload([aiTicket])), { status: 200 });
+      }
+      if (url.includes("/api/admin/tickets")) {
+        return new Response(JSON.stringify({ tickets: [aiTicket] }), { status: 200 });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    render(<MemoryRouter initialEntries={["/admin?view=team:ai_team"]}><AgentDashboard /></MemoryRouter>);
+
+    const assignTrigger = await screen.findByRole("combobox", { name: `Assign ticket ${ticketId}` });
+    expect(screen.getByRole("columnheader", { name: /Assigned Agent/i })).toBeInTheDocument();
+    expect(assignTrigger).not.toBeDisabled();
+    fireEvent.pointerDown(assignTrigger, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    expect(assignTrigger).toHaveAttribute("data-state", "open");
+    expect(await screen.findByRole("listbox")).toHaveTextContent("Osama");
+    expect(await screen.findByRole("option", { name: "Osama" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Test Test" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("option", { name: "Osama" }));
+
+    await waitFor(() => expect(assignments).toEqual([77]));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: `Assign ticket ${ticketId}` })).toHaveTextContent("Osama"));
+
+    fireEvent.pointerDown(screen.getByRole("combobox", { name: `Assign ticket ${ticketId}` }), { button: 0, ctrlKey: false, pointerType: "mouse" });
+    fireEvent.click(await screen.findByRole("option", { name: "Unassigned" }));
+    await waitFor(() => expect(assignments).toEqual([77, null]));
+  });
+
   it("toggles dynamic team receiver access through the team-access endpoint", async () => {
     const originalFetch = globalThis.fetch;
     const teamAccessRequests: Array<Record<string, unknown>> = [];
@@ -1692,7 +1769,7 @@ describe("AgentDashboard runtime", () => {
     globalThis.fetch = originalFetch;
   });
 
-  it("opens the Attachment column popup with the requester's note and images", async () => {
+  it("navigates the requester's images in the Attachment popup without closing the preview", async () => {
     const originalFetch = globalThis.fetch;
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1709,7 +1786,34 @@ describe("AgentDashboard runtime", () => {
               name: "screenshot.png",
               mimeType: "image/png",
               size: 2048,
-              storageUrl: "/media/support_attachments/screenshot.png",
+              storageUrl: "data:image/png;base64,aW1hZ2Ux",
+              metadata: {},
+              createdAt: "2026-06-14T10:00:00.000Z",
+            },
+            {
+              id: 502,
+              name: "details.pdf",
+              mimeType: "application/pdf",
+              size: 1024,
+              storageUrl: "data:application/pdf;base64,cGRm",
+              metadata: {},
+              createdAt: "2026-06-14T10:00:00.000Z",
+            },
+            {
+              id: 503,
+              name: "screenshot-2.png",
+              mimeType: "image/png",
+              size: 2048,
+              storageUrl: "data:image/png;base64,aW1hZ2Uy",
+              metadata: {},
+              createdAt: "2026-06-14T10:00:00.000Z",
+            },
+            {
+              id: 504,
+              name: "screenshot-3.png",
+              mimeType: "image/png",
+              size: 2048,
+              storageUrl: "data:image/png;base64,aW1hZ2Uz",
               metadata: {},
               createdAt: "2026-06-14T10:00:00.000Z",
             },
@@ -1742,6 +1846,22 @@ describe("AgentDashboard runtime", () => {
     // The attached image is listed by name and rendered as a thumbnail.
     expect(within(dialog).getByText("screenshot.png")).toBeInTheDocument();
     expect(within(dialog).getByAltText("screenshot.png")).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /^screenshot\.png / }));
+    expect(await screen.findByRole("heading", { name: "screenshot.png" })).toBeInTheDocument();
+    expect(screen.getByText("Image 1 of 3")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Previous image" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next image" }));
+    expect(await screen.findByRole("heading", { name: "screenshot-2.png" })).toBeInTheDocument();
+    expect(screen.getByText("Image 2 of 3")).toBeInTheDocument();
+
+    fireEvent.keyDown(screen.getByRole("button", { name: "Next image" }), { key: "ArrowRight" });
+    expect(await screen.findByRole("heading", { name: "screenshot-3.png" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next image" })).toBeDisabled();
+
+    fireEvent.keyDown(screen.getByRole("button", { name: "Previous image" }), { key: "ArrowLeft" });
+    expect(await screen.findByRole("heading", { name: "screenshot-2.png" })).toBeInTheDocument();
 
     globalThis.fetch = originalFetch;
   });
