@@ -7637,17 +7637,6 @@ const AgentDashboard = () => {
                       ticket.technicalSubcategory === "AI Team"
                       && (ticket.aiTeamRequest?.personName || ticket.aiTeamPersonName || "").trim(),
                     );
-                    const assignedAgentBadge = (
-                      <AssignedAgentBadge
-                        assignedAgentId={ticket.assignedAgentId}
-                        assignedAgentName={ticket.assignedAgentName}
-                        statusReason={ticket.statusReason}
-                        documentation={ticket.documentation}
-                        pendingEscalationNotification={ticket.pendingEscalationNotification}
-                        latestEscalationClosure={ticket.latestEscalationClosure}
-                        latestTransferDecision={ticket.latestTransferDecision}
-                      />
-                    );
 
                     return (
                       <tr
@@ -7814,20 +7803,28 @@ const AgentDashboard = () => {
                           </>
                         )}
                         <td className={dashboardCellClassName}>
+                            <AssignedAgentBadge
+                              assignedAgentId={ticket.assignedAgentId}
+                              assignedAgentName={ticket.assignedAgentName}
+                              statusReason={ticket.statusReason}
+                              documentation={ticket.documentation}
+                              pendingEscalationNotification={ticket.pendingEscalationNotification}
+                              latestEscalationClosure={ticket.latestEscalationClosure}
+                              latestTransferDecision={ticket.latestTransferDecision}
+                            />
                             {canAssignTickets && ticket.status !== "Closed" && !ticket.isArchived ? (
-                              <div onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+                              <div className="mt-1" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
                                 <SearchableTicketAssignee
                                   ticketId={ticket.id}
                                   assignedAgentId={ticket.assignedAgentId}
+                                  assignedAgentName={ticket.assignedAgentName}
                                   teamLabel={getTicketRoutingPolicy(ticket).label}
                                   agents={sortedAgents.filter((agent) => canReceiveTicketAssignment(agent, ticket))}
                                   disabled={Boolean(assigningTicketId)}
                                   onAssign={(agentId) => void assignDashboardTicket(ticket, agentId)}
-                                >
-                                  {assignedAgentBadge}
-                                </SearchableTicketAssignee>
+                                />
                               </div>
-                            ) : assignedAgentBadge}
+                            ) : null}
                             {!ticket.assignedAgentId && ticket.status !== "Closed" && !ticket.isArchived
                               && (!canAssignTickets || !isCustomTeamDashboardView)
                               && signedInAgent && canReceiveTicketAssignment(signedInAgent, ticket) ? (
@@ -10689,19 +10686,19 @@ const AgentStatusLabel = ({
 const SearchableTicketAssignee = ({
   ticketId,
   assignedAgentId,
+  assignedAgentName,
   teamLabel,
   agents,
   disabled,
   onAssign,
-  children,
 }: {
   ticketId: string;
   assignedAgentId: number | null;
+  assignedAgentName: string;
   teamLabel: string;
   agents: AdminAgent[];
   disabled: boolean;
   onAssign: (agentId: number | null) => void;
-  children: ReactNode;
 }) => {
   const [open, setOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -10714,18 +10711,18 @@ const SearchableTicketAssignee = ({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button
+        <Button
           type="button"
+          variant="outline"
           role="combobox"
           aria-expanded={open}
           aria-label={`Assign ticket ${ticketId}`}
           disabled={disabled}
-          title={`Choose a ${teamLabel} assignee`}
-          className="inline-flex max-w-full items-center gap-1 rounded-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-wait"
+          className="h-8 w-full min-w-[140px] justify-between gap-2 rounded-xl px-2.5 text-xs font-normal"
         >
-          {children}
-          <Search className="h-3.5 w-3.5 shrink-0 opacity-60" aria-hidden />
-        </button>
+          <span className="truncate">{assignedAgentId ? (assignedAgentName || "Assigned") : "Unassigned"}</span>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" aria-hidden />
+        </Button>
       </PopoverTrigger>
       <PopoverContent
         align="start"

@@ -1127,7 +1127,7 @@ describe("AgentDashboard runtime", () => {
   it.each([
     ["Ai Team", "ai_team", "AI Team", "KBC-000007"],
     ["Curriculum Team", "curriculum", "Curriculum", "KBC-000006"],
-  ])("assigns %s tickets by clicking the assignee badge and searching eligible members", async (teamLabel, teamKey, subcategory, ticketId) => {
+  ])("assigns %s tickets through a dropdown with search above eligible members", async (teamLabel, teamKey, subcategory, ticketId) => {
     const originalFetch = globalThis.fetch;
     let teamTicket = {
       ...dashboardPayload.tickets.tickets[0],
@@ -1194,7 +1194,9 @@ describe("AgentDashboard runtime", () => {
 
     const assignTrigger = await screen.findByRole("combobox", { name: `Assign ticket ${ticketId}` });
     expect(screen.getByRole("columnheader", { name: /Assigned Agent/i })).toBeInTheDocument();
-    expect(assignTrigger).toHaveTextContent("Awaiting pickup");
+    expect(within(screen.getByText(ticketId).closest("tr")!).getByText("Awaiting pickup")).toBeInTheDocument();
+    expect(assignTrigger).toHaveTextContent("Unassigned");
+    expect(screen.queryByPlaceholderText("Search name or email...")).not.toBeInTheDocument();
     expect(assignTrigger).not.toBeDisabled();
     fireEvent.click(assignTrigger);
     expect(await screen.findByRole("option", { name: "Aya Khater" })).toBeInTheDocument();
@@ -1206,6 +1208,7 @@ describe("AgentDashboard runtime", () => {
 
     await waitFor(() => expect(assignments).toEqual([77]));
     await waitFor(() => expect(within(screen.getByText(ticketId).closest("tr")!).getByText("Assigned to Osama")).toBeInTheDocument());
+    expect(screen.getByRole("combobox", { name: `Assign ticket ${ticketId}` })).toHaveTextContent("Osama");
 
     fireEvent.click(screen.getByRole("combobox", { name: `Assign ticket ${ticketId}` }));
     fireEvent.change(screen.getByPlaceholderText("Search name or email..."), { target: { value: "aya.khater@" } });
