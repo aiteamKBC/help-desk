@@ -18126,12 +18126,12 @@ function isTicketReceiverStaffAccount(agent: Pick<AdminAgent, "accountScope" | "
 }
 
 function hasCurrentCommunicationCentreAccess(
-  agent: Pick<AdminAgent, "accountScope" | "role" | "legacySupportAccess" | "legacyOperationsAccess" | "legacyAdminAccess" | "teamAccess" | "teamAccessKeys">,
+  agent: Pick<AdminAgent, "accountScope" | "role" | "legacySupportAccess" | "legacyOperationsAccess" | "legacyAdminAccess" | "entraDirectoryAdmin" | "teamAccess" | "teamAccessKeys">,
 ) {
   return Boolean(
     getActiveTeamRoutingPolicies().some((policy) => canReceiveTeamTickets(agent, policy))
     || hasAnyPreloadedTeamAccess(agent)
-    || agent.legacyAdminAccess,
+    || hasFullAdminDashboardAccess(agent),
   );
 }
 
@@ -18159,18 +18159,27 @@ function canReceiveLearningPlanTickets(agent: Pick<AdminAgent, "accountScope" | 
 }
 
 function canReceiveTicketAssignment(
-  agent: Pick<AdminAgent, "accountScope" | "role" | "legacySupportAccess" | "legacyOperationsAccess" | "teamAccess" | "teamAccessKeys">,
+  agent: Pick<AdminAgent, "accountScope" | "role" | "isActive" | "legacySupportAccess" | "legacyOperationsAccess" | "legacyAdminAccess" | "entraDirectoryAdmin" | "teamAccess" | "teamAccessKeys">,
   ticket?: (Pick<TicketSummary, "technicalSubcategory" | "assignedTeam"> & Partial<Pick<TicketSummary, "ticketState">>) | null,
 ) {
+  if (agent.isActive === false || !isTicketReceiverStaffAccount(agent)) {
+    return false;
+  }
+
+  if (hasFullAdminDashboardAccess(agent)) {
+    return true;
+  }
+
   return canReceiveTeamTickets(agent, getTicketRoutingPolicy(ticket));
 }
 
-function hasTicketAccess(agent: Pick<AdminAgent, "accountScope" | "role" | "legacySupportAccess" | "legacyOperationsAccess" | "teamAccess" | "teamAccessKeys">) {
+function hasTicketAccess(agent: Pick<AdminAgent, "accountScope" | "role" | "legacySupportAccess" | "legacyOperationsAccess" | "legacyAdminAccess" | "entraDirectoryAdmin" | "teamAccess" | "teamAccessKeys">) {
   if (!isTicketReceiverStaffAccount(agent)) {
     return false;
   }
 
-  return getActiveTeamRoutingPolicies().some((policy) => canReceiveTeamTickets(agent, policy))
+  return hasFullAdminDashboardAccess(agent)
+    || getActiveTeamRoutingPolicies().some((policy) => canReceiveTeamTickets(agent, policy))
     || hasAnyPreloadedTeamAccess(agent);
 }
 

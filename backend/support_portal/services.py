@@ -8982,11 +8982,33 @@ def refresh_staff_account_legacy_access(
         elif has_legacy_marker:
             sync_account_team_access_from_legacy_user(int(account["id"]), {})
 
-    if refreshed_metadata != metadata:
-        if persist:
+    current_role = sanitize_text(account.get("role")).lower()
+    refreshed_role = current_role
+    role_priority = {ROLE_AGENT: 0, ROLE_ADMIN: 1, ROLE_SUPERADMIN: 2}
+    if legacy_user or has_legacy_marker:
+        legacy_role = build_support_staff_role_from_legacy_auth_user(legacy_user or {})
+        original_role = sanitize_text(refreshed_metadata.get("legacy_role_base")).lower()
+        if original_role in role_priority:
+            refreshed_role = max((original_role, legacy_role), key=role_priority.get)
+            if legacy_role == ROLE_AGENT:
+                refreshed_metadata.pop("legacy_role_base", None)
+        elif legacy_role in ADMIN_ACCESS_ROLES and role_priority.get(legacy_role, 0) > role_priority.get(current_role, 0):
+            refreshed_metadata["legacy_role_base"] = current_role if current_role in role_priority else ROLE_AGENT
+            refreshed_role = legacy_role
+
+    if persist and refreshed_role != current_role:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE support_accounts SET role = %s, updated_at = NOW() WHERE id = %s AND account_scope = %s",
+                [refreshed_role, int(account["id"]), ACCOUNT_SCOPE_STAFF],
+            )
+
+    if refreshed_metadata != metadata or refreshed_role != current_role:
+        if persist and refreshed_metadata != metadata:
             persist_agent_metadata(int(account["id"]), refreshed_metadata)
         return {
             **account,
+            "role": refreshed_role,
             "metadata": refreshed_metadata,
         }
 
@@ -10631,6 +10653,12 @@ def account_can_receive_ticket_assignment(
     account: dict[str, Any] | None,
     ticket: dict[str, Any] | None,
 ) -> bool:
+    if not is_active_staff_support_account(account):
+        return False
+
+    if actor_has_admin_dashboard_access(account):
+        return True
+
     return account_has_team_receiver_access(account, get_ticket_routing_policy(ticket))
 
 
@@ -15108,11 +15136,15 @@ def get_admin_login_response(payload: dict[str, Any]) -> dict[str, Any]:
             [normalize_email(username), ACCOUNT_SCOPE_STAFF],
         )
     )
-    if dashboard_access_agent and actor_has_support_portal_login_access(dashboard_access_agent):
+    if dashboard_access_agent:
         agent_metadata = normalize_json_object(dashboard_access_agent.get("metadata"))
         if get_agent_password_hash(agent_metadata):
             if not verify_agent_password(dashboard_access_agent, password):
                 raise ApiError(401, "Invalid username or password.")
+            if _positive_int(agent_metadata.get("legacy_auth_user_id")) and get_support_auth_database_url():
+                dashboard_access_agent = refresh_staff_account_legacy_access(dashboard_access_agent, persist=True)
+            if not actor_has_support_portal_login_access(dashboard_access_agent):
+                raise ApiError(403, "This account must have team, support, operations, or admin access.")
             return {
                 "admin": register_agent_session(
                     sanitize_text(dashboard_access_agent.get("username")).lower(),
@@ -15126,13 +15158,6 @@ def get_admin_login_response(payload: dict[str, Any]) -> dict[str, Any]:
         # fallback below or Microsoft sign-in.
         if not fetch_legacy_support_user_by_username(username):
             raise ApiError(401, "This account does not have a password set. Please sign in with Microsoft.")
-    elif dashboard_access_agent:
-        agent_metadata = normalize_json_object(dashboard_access_agent.get("metadata"))
-        if get_agent_password_hash(agent_metadata):
-            if not verify_agent_password(dashboard_access_agent, password):
-                raise ApiError(401, "Invalid username or password.")
-            raise ApiError(403, "This account must have team, support, operations, or admin access.")
-
     # Fallback: legacy database login
     legacy_user = fetch_legacy_support_user_by_username(username)
     if not legacy_user:

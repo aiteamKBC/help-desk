@@ -1154,6 +1154,27 @@ describe("AgentDashboard runtime", () => {
       fullName: "Aya Khater",
       email: "aya.khater@kentbusinesscollege.com",
     };
+    const crossTeamAdmin = {
+      ...dashboardPayload.accounts.accounts[0],
+      id: 79,
+      username: "global.admin",
+      fullName: "Global Admin",
+      email: "global.admin@kentbusinesscollege.com",
+      legacySupportAccess: false,
+      legacyOperationsAccess: false,
+      legacyAdminAccess: false,
+      entraDirectoryAdmin: false,
+      teamAccessKeys: [],
+    };
+    const adminAccessAgent = {
+      ...crossTeamAdmin,
+      id: 80,
+      username: "admin.access",
+      fullName: "Admin Access Agent",
+      email: "admin.access@kentbusinesscollege.com",
+      role: "agent",
+      legacyAdminAccess: true,
+    };
     const assignments: Array<number | null> = [];
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1166,8 +1187,8 @@ describe("AgentDashboard runtime", () => {
       }
       if (url.includes("/api/admin/accounts")) {
         return new Response(JSON.stringify({
-          accounts: [...dashboardPayload.accounts.accounts, osama, aya],
-          agents: [...dashboardPayload.accounts.agents, osama, aya],
+          accounts: [...dashboardPayload.accounts.accounts, osama, aya, crossTeamAdmin, adminAccessAgent],
+          agents: [...dashboardPayload.accounts.agents, osama, aya, crossTeamAdmin, adminAccessAgent],
         }), { status: 200 });
       }
       if (url.includes(`/api/admin/tickets/${ticketId}`) && init?.method === "PATCH") {
@@ -1176,8 +1197,12 @@ describe("AgentDashboard runtime", () => {
         teamTicket = {
           ...teamTicket,
           assignedAgentId,
-          assignedAgentName: assignedAgentId === osama.id ? osama.fullName : "Unassigned",
-          assignedAgentUsername: assignedAgentId === osama.id ? osama.username : "",
+          assignedAgentName: assignedAgentId === crossTeamAdmin.id
+            ? crossTeamAdmin.fullName
+            : assignedAgentId === osama.id ? osama.fullName : "Unassigned",
+          assignedAgentUsername: assignedAgentId === crossTeamAdmin.id
+            ? crossTeamAdmin.username
+            : assignedAgentId === osama.id ? osama.username : "",
         };
         return new Response(JSON.stringify({ ticket: teamTicket, history: [], attachments: [] }), { status: 200 });
       }
@@ -1199,6 +1224,14 @@ describe("AgentDashboard runtime", () => {
     expect(screen.queryByPlaceholderText("Search name or email...")).not.toBeInTheDocument();
     expect(assignTrigger).not.toBeDisabled();
     fireEvent.click(assignTrigger);
+    expect(await screen.findByRole("option", { name: "Global Admin" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Admin Access Agent" })).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("Search name or email..."), { target: { value: "global.admin@" } });
+    fireEvent.click(await screen.findByRole("option", { name: "Global Admin" }));
+    await waitFor(() => expect(assignments).toEqual([79]));
+    await waitFor(() => expect(within(screen.getByText(ticketId).closest("tr")!).getByText("Assigned to Global Admin")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("combobox", { name: `Assign ticket ${ticketId}` }));
     expect(await screen.findByRole("option", { name: "Aya Khater" })).toBeInTheDocument();
     fireEvent.change(screen.getByPlaceholderText("Search name or email..."), { target: { value: "os" } });
     expect(await screen.findByRole("option", { name: "Osama" })).toBeInTheDocument();
@@ -1206,7 +1239,7 @@ describe("AgentDashboard runtime", () => {
     expect(screen.queryByRole("option", { name: "Test Test" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("option", { name: "Osama" }));
 
-    await waitFor(() => expect(assignments).toEqual([77]));
+    await waitFor(() => expect(assignments).toEqual([79, 77]));
     await waitFor(() => expect(within(screen.getByText(ticketId).closest("tr")!).getByText("Assigned to Osama")).toBeInTheDocument());
     expect(screen.getByRole("combobox", { name: `Assign ticket ${ticketId}` })).toHaveTextContent("Osama");
 
@@ -1234,7 +1267,7 @@ describe("AgentDashboard runtime", () => {
     expect(await screen.findByRole("option", { name: "Aya Khater" })).toBeInTheDocument();
     fireEvent.change(screen.getByPlaceholderText("Search name or email..."), { target: { value: "" } });
     fireEvent.click(await screen.findByRole("option", { name: "Unassigned" }));
-    await waitFor(() => expect(assignments).toEqual([77, null]));
+    await waitFor(() => expect(assignments).toEqual([79, 77, null]));
   });
 
   it("toggles dynamic team receiver access through the team-access endpoint", async () => {

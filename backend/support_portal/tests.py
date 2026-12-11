@@ -4309,13 +4309,13 @@ class SlaPolicyTests(SimpleTestCase):
             "account_scope": "staff",
             "role": "agent",
             "is_active": True,
-            "metadata": {"legacy_support_access": True, "legacy_operations_access": False},
+            "metadata": {"team_access_keys": ["support"]},
         }
         operations_agent = {
             "account_scope": "staff",
             "role": "agent",
             "is_active": True,
-            "metadata": {"legacy_support_access": False, "legacy_operations_access": True},
+            "metadata": {"team_access_keys": ["operations"]},
         }
         support_admin = {
             "account_scope": "staff",
@@ -4323,6 +4323,7 @@ class SlaPolicyTests(SimpleTestCase):
             "is_active": True,
             "metadata": {"legacy_support_access": True, "legacy_operations_access": True},
         }
+        admin_without_team_access = {**support_admin, "metadata": {}}
 
         self.assertEqual(services.get_ticket_receiver_scope(support_ticket), "support")
         self.assertEqual(services.get_ticket_receiver_scope(learning_plan_ticket), "operations")
@@ -4333,6 +4334,15 @@ class SlaPolicyTests(SimpleTestCase):
         self.assertTrue(services.account_can_receive_ticket_assignment(operations_agent, coverage_ticket_with_legacy_team))
         self.assertTrue(services.account_can_receive_ticket_assignment(support_admin, support_ticket))
         self.assertTrue(services.account_can_receive_ticket_assignment(support_admin, learning_plan_ticket))
+        self.assertTrue(services.account_can_receive_ticket_assignment(admin_without_team_access, support_ticket))
+        self.assertTrue(services.account_can_receive_ticket_assignment(admin_without_team_access, learning_plan_ticket))
+        self.assertTrue(services.account_can_receive_ticket_assignment({
+            **admin_without_team_access,
+            "role": "agent",
+            "metadata": {"legacy_admin_access": True},
+        }, learning_plan_ticket))
+        self.assertFalse(services.account_can_receive_ticket_assignment({**admin_without_team_access, "is_active": False}, support_ticket))
+        self.assertFalse(services.account_can_receive_ticket_assignment({**admin_without_team_access, "account_scope": "requester"}, support_ticket))
 
     def test_dynamic_team_routing_policy_uses_team_access(self):
         curriculum_team = {
@@ -4374,14 +4384,7 @@ class SlaPolicyTests(SimpleTestCase):
             "role": "superadmin",
             "is_active": True,
             "metadata": {},
-            "team_access": [
-                {
-                    "key": "curriculum",
-                    "name": "Curriculum Team",
-                    "assignedTeam": "Curriculum Team",
-                    "canReceiveTickets": True,
-                }
-            ],
+            "team_access": [],
         }
 
         with patch.object(services, "fetch_optional_dynamic_team_row_by_assigned_team", return_value=curriculum_team):
@@ -5773,6 +5776,7 @@ class AdminLoginTests(SimpleTestCase):
                 "legacy_support_access": False,
                 "legacy_operations_access": True,
                 "legacy_admin_access": False,
+                "team_access_keys": ["operations"],
                 "password_hash": make_password("ops-pass"),
             },
         }
@@ -5801,6 +5805,38 @@ class AdminLoginTests(SimpleTestCase):
         run_query_one.assert_not_called()
         fetch_legacy_support_user_by_username.assert_not_called()
         register_agent_session.assert_called_once_with("operations1", "instance-ops", "Off")
+
+    def test_admin_login_refreshes_linked_staff_admin_role_before_password_sign_in(self):
+        linked_agent = {
+            "id": 9,
+            "username": "mohamedkamel",
+            "email": "mohamed@example.com",
+            "account_scope": "staff",
+            "role": "agent",
+            "is_active": True,
+            "metadata": {
+                "legacy_auth_user_id": 3,
+                "legacy_admin_access": False,
+                "password_hash": make_password("staff-pass"),
+            },
+        }
+        refreshed_agent = {
+            **linked_agent,
+            "role": "admin",
+            "metadata": {**linked_agent["metadata"], "legacy_admin_access": True},
+        }
+        with (
+            patch.object(services, "fetch_agent_account_by_username", return_value=linked_agent),
+            patch.object(services, "get_support_auth_database_url", return_value="postgres://auth-db"),
+            patch.object(services, "refresh_staff_account_legacy_access", return_value=refreshed_agent) as refresh_staff_account_legacy_access,
+            patch.object(services, "register_agent_session", return_value={"role": "admin"}),
+        ):
+            response = services.get_admin_login_response(
+                {"username": "mohamedkamel", "password": "staff-pass", "instanceId": "staff-instance"}
+            )
+
+        self.assertEqual(response["admin"]["role"], "admin")
+        refresh_staff_account_legacy_access.assert_called_once_with(linked_agent, persist=True)
 
     def test_admin_login_accepts_staff_password_for_custom_team_access_account(self):
         curriculum_agent = {
@@ -6987,6 +7023,79 @@ class SupportStaffSyncTests(SimpleTestCase):
         self.assertFalse(saved_metadata["legacy_admin_access"])
         self.assertEqual(saved_metadata["team_access_keys"], [])
         self.assertFalse(services.normalize_json_object(refreshed["metadata"])["session_active"])
+
+    def test_refresh_staff_account_legacy_access_promotes_linked_admin_and_reverses_grant(self):
+        account = {
+            "id": 694,
+            "username": "mohamedkamel",
+            "email": "mohamed@example.com",
+            "account_scope": "staff",
+            "role": "agent",
+            "is_active": True,
+            "metadata": {"legacy_auth_user_id": 3, "legacy_admin_access": False},
+        }
+        legacy_admin = {
+            "id": 3,
+            "email": "mohamed@example.com",
+            "has_support_access": True,
+            "has_admin_access": True,
+            "is_superuser": False,
+        }
+        cursor = MagicMock()
+        cursor_context = MagicMock()
+        cursor_context.__enter__.return_value = cursor
+        mock_connection = MagicMock()
+        mock_connection.cursor.return_value = cursor_context
+
+        with (
+            patch.object(services, "get_support_auth_database_url", return_value="postgres://auth-db"),
+            patch.object(services, "fetch_legacy_support_user_by_id", return_value=legacy_admin),
+            patch.object(services, "sync_account_team_access_from_legacy_user"),
+            patch.object(services, "persist_agent_metadata") as persist_agent_metadata,
+            patch.object(services, "connection", mock_connection),
+        ):
+            promoted = services.refresh_staff_account_legacy_access(account, persist=True)
+
+        self.assertEqual(promoted["role"], "admin")
+        self.assertTrue(promoted["metadata"]["legacy_admin_access"])
+        self.assertEqual(promoted["metadata"]["legacy_role_base"], "agent")
+        self.assertEqual(cursor.execute.call_args.args[1], ["admin", 694, "staff"])
+        persist_agent_metadata.assert_called_once()
+
+        revoked = {**promoted, "metadata": dict(promoted["metadata"])}
+        legacy_agent = {**legacy_admin, "has_admin_access": False}
+        with (
+            patch.object(services, "get_support_auth_database_url", return_value="postgres://auth-db"),
+            patch.object(services, "fetch_legacy_support_user_by_id", return_value=legacy_agent),
+            patch.object(services, "sync_account_team_access_from_legacy_user"),
+            patch.object(services, "persist_agent_metadata"),
+            patch.object(services, "connection", mock_connection),
+        ):
+            demoted = services.refresh_staff_account_legacy_access(revoked, persist=True)
+
+        self.assertEqual(demoted["role"], "agent")
+        self.assertFalse(demoted["metadata"]["legacy_admin_access"])
+        self.assertNotIn("legacy_role_base", demoted["metadata"])
+        self.assertEqual(cursor.execute.call_args.args[1], ["agent", 694, "staff"])
+
+    def test_refresh_staff_account_legacy_access_preserves_independent_admin_role(self):
+        account = {
+            "id": 695,
+            "username": "localadmin",
+            "email": "localadmin@example.com",
+            "account_scope": "staff",
+            "role": "admin",
+            "is_active": True,
+            "metadata": {"legacy_auth_user_id": 4, "legacy_admin_access": False},
+        }
+        legacy_agent = {"id": 4, "email": "localadmin@example.com", "has_admin_access": False}
+        with patch.object(services, "get_support_auth_database_url", return_value="postgres://auth-db"):
+            refreshed = services.refresh_staff_account_legacy_access(
+                account,
+                {"id": {4: legacy_agent}, "email": {}, "username": {}},
+            )
+
+        self.assertEqual(refreshed["role"], "admin")
 
     def test_sync_entra_support_staff_account_preserves_existing_console_session_metadata(self):
         profile = {
