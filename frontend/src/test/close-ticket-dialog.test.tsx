@@ -44,8 +44,12 @@ it("attaches a selected image to the closure email and allows removing it", asyn
 
   fireEvent.click(screen.getByRole("switch", { name: "Send closure email" }));
   await screen.findByLabelText("Image attachment (optional)");
+  expect(screen.getByText("Choose image")).toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent("No image selected");
   const image = new File(["image bytes"], "steps.png", { type: "image/png" });
   fireEvent.change(screen.getByLabelText("Image attachment (optional)"), { target: { files: [image] } });
+  expect(screen.getByText("Change image")).toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent("Image selected");
   expect(screen.getByText("steps.png")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Close ticket & queue email" }));
   await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({
@@ -53,6 +57,8 @@ it("attaches a selected image to the closure email and allows removing it", asyn
   }));
   fireEvent.click(screen.getByRole("button", { name: "Remove image" }));
   expect(screen.queryByText("steps.png")).not.toBeInTheDocument();
+  expect(screen.getByText("Choose image")).toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent("No image selected");
 
   fetchMock.mockRestore();
 });
