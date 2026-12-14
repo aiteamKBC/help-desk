@@ -13,7 +13,7 @@ from support_portal import graph_mail, services, views
 
 
 class ClosureEmailImageTests(SimpleTestCase):
-    def test_closing_ticket_stores_and_queues_selected_image(self):
+    def test_closing_ticket_stores_and_queues_selected_images(self):
         ticket = {
             "id": 17, "public_id": "KBC-000017", "learner_id": 44,
             "category": "Technical", "technical_subcategory": "Aptem", "inquiry": "Help needed",
@@ -26,8 +26,11 @@ class ClosureEmailImageTests(SimpleTestCase):
             "assigned_agent_username": None, "assigned_agent_name": None,
         }
         image = SimpleUploadedFile("steps.png", b"\x89PNG\r\n\x1a\nimage", content_type="image/png")
+        second_image = SimpleUploadedFile("result.png", b"\x89PNG\r\n\x1a\nsecond", content_type="image/png")
         stored_image = {"name": "steps.png", "mimeType": "image/png", "size": image.size, "storageKey": "KBC-000017/steps.png"}
+        stored_second = {"name": "result.png", "mimeType": "image/png", "size": second_image.size, "storageKey": "KBC-000017/result.png"}
         inserted_image = {**stored_image, "attachmentId": 55}
+        inserted_second = {**stored_second, "attachmentId": 56}
         detail = {"ticket": {"id": "KBC-000017", "status": "Closed"}}
         cursor = MagicMock()
         mock_connection = MagicMock()
@@ -43,8 +46,8 @@ class ClosureEmailImageTests(SimpleTestCase):
             patch.object(services, "insert_history_event"),
             patch.object(services, "get_latest_ticket_escalation_notification", return_value=None),
             patch.object(services, "fetch_admin_ticket_detail", return_value=detail),
-            patch.object(services, "store_uploaded_ticket_attachment", return_value=stored_image) as store,
-            patch.object(services, "insert_ticket_attachment_rows", return_value=[inserted_image]) as insert,
+            patch.object(services, "store_uploaded_ticket_attachments", return_value=[stored_image, stored_second]) as store,
+            patch.object(services, "insert_ticket_attachment_rows", return_value=[inserted_image, inserted_second]) as insert,
             patch.object(services, "queue_submitted_for_learner_notification"),
             patch.object(services, "queue_quick_ticket_closed_notification") as queue,
         ):
@@ -53,14 +56,14 @@ class ClosureEmailImageTests(SimpleTestCase):
                 {"status": "Closed", "note": "Resolved", "closureNotification": {
                     "send": True, "subject": "Fixed", "message": "See attached",
                 }},
-                closure_images=[image],
+                closure_images=[image, second_image],
             )
 
         self.assertEqual(result, detail)
-        store.assert_called_once_with("KBC-000017", image)
+        store.assert_called_once_with("KBC-000017", [image, second_image])
         self.assertEqual(insert.call_args.kwargs["metadata_overrides"], {"source": "closure_evidence", "sentWithEmail": True})
-        self.assertEqual(queue.call_args.kwargs["attachments"], [inserted_image])
-        self.assertEqual(queue.call_args.kwargs["closure_email"]["attachments"][0]["name"], "steps.png")
+        self.assertEqual(queue.call_args.kwargs["attachments"], [inserted_image, inserted_second])
+        self.assertEqual([item["name"] for item in queue.call_args.kwargs["closure_email"]["attachments"]], ["steps.png", "result.png"])
 
     def test_closing_without_email_saves_evidence_and_queues_no_email(self):
         ticket = {
@@ -75,8 +78,11 @@ class ClosureEmailImageTests(SimpleTestCase):
             "assigned_agent_username": None, "assigned_agent_name": None,
         }
         image = SimpleUploadedFile("proof.png", b"\x89PNG\r\n\x1a\nimage", content_type="image/png")
+        second_image = SimpleUploadedFile("proof-2.png", b"\x89PNG\r\n\x1a\nsecond", content_type="image/png")
         stored_image = {"name": "proof.png", "mimeType": "image/png", "size": image.size, "storageKey": "KBC-000017/proof.png"}
+        stored_second = {"name": "proof-2.png", "mimeType": "image/png", "size": second_image.size, "storageKey": "KBC-000017/proof-2.png"}
         inserted_image = {**stored_image, "attachmentId": 56}
+        inserted_second = {**stored_second, "attachmentId": 57}
         cursor = MagicMock()
         mock_connection = MagicMock()
         mock_connection.cursor.return_value.__enter__.return_value = cursor
@@ -91,37 +97,55 @@ class ClosureEmailImageTests(SimpleTestCase):
             patch.object(services, "insert_history_event") as history,
             patch.object(services, "get_latest_ticket_escalation_notification", return_value=None),
             patch.object(services, "fetch_admin_ticket_detail", return_value={"ticket": {"id": "KBC-000017", "status": "Closed"}}),
-            patch.object(services, "store_uploaded_ticket_attachment", return_value=stored_image) as store,
-            patch.object(services, "insert_ticket_attachment_rows", return_value=[inserted_image]) as insert,
+            patch.object(services, "store_uploaded_ticket_attachments", return_value=[stored_image, stored_second]) as store,
+            patch.object(services, "insert_ticket_attachment_rows", return_value=[inserted_image, inserted_second]) as insert,
             patch.object(services, "queue_submitted_for_learner_notification") as submitted_queue,
             patch.object(services, "queue_quick_ticket_closed_notification") as quick_queue,
         ):
             result = services.update_admin_ticket(
                 "KBC-000017",
                 {"status": "Closed", "note": "Resolved", "closureNotification": {"send": False}},
-                closure_images=[image],
+                closure_images=[image, second_image],
             )
 
         self.assertEqual(result["ticket"]["status"], "Closed")
-        store.assert_called_once_with("KBC-000017", image)
+        store.assert_called_once_with("KBC-000017", [image, second_image])
         self.assertEqual(insert.call_args.kwargs["metadata_overrides"], {"source": "closure_evidence", "sentWithEmail": False})
-        self.assertTrue(any(call.args[1] == "closure_evidence_added" for call in history.call_args_list))
-        self.assertTrue(any("evidence_count = COALESCE(evidence_count, 0) + %s" in call.args[0] and 1 in call.args[1] for call in cursor.execute.call_args_list))
+        self.assertEqual([call.args[3]["name"] for call in history.call_args_list if call.args[1] == "closure_evidence_added"], ["proof.png", "proof-2.png"])
+        self.assertTrue(any("evidence_count = COALESCE(evidence_count, 0) + %s" in call.args[0] and 2 in call.args[1] for call in cursor.execute.call_args_list))
         submitted_queue.assert_not_called()
         quick_queue.assert_not_called()
 
     def test_multipart_ticket_update_keeps_image_separate_from_documentation(self):
         image = SimpleUploadedFile("steps.png", b"\x89PNG\r\n\x1a\nimage", content_type="image/png")
+        second_image = SimpleUploadedFile("result.png", b"\x89PNG\r\n\x1a\nsecond", content_type="image/png")
         request = RequestFactory().post(
             "/api/admin/tickets/KBC-000001",
-            {"status": "Closed", "closureNotification": json.dumps({"send": True, "message": "Fixed"}), "closureImage": image},
+            {"status": "Closed", "closureNotification": json.dumps({"send": True, "message": "Fixed"}), "closureImages": [image, second_image]},
         )
 
         payload, documentation_files, closure_images = views.parse_admin_ticket_update_request(request)
 
         self.assertEqual(payload["closureNotification"]["message"], "Fixed")
         self.assertEqual(documentation_files, [])
-        self.assertEqual(closure_images[0].name, "steps.png")
+        self.assertEqual([item.name for item in closure_images], ["steps.png", "result.png"])
+
+    def test_multipart_ticket_update_still_accepts_legacy_single_image_field(self):
+        image = SimpleUploadedFile("old-client.png", b"\x89PNG\r\n\x1a\nimage", content_type="image/png")
+        request = RequestFactory().post(
+            "/api/admin/tickets/KBC-000001",
+            {"status": "Closed", "closureImage": image},
+        )
+
+        _, _, closure_images = views.parse_admin_ticket_update_request(request)
+        self.assertEqual([item.name for item in closure_images], ["old-client.png"])
+
+    def test_closure_rejects_more_than_five_images_and_over_ten_mb_total(self):
+        payload = {"status": "Closed", "note": "Resolved"}
+        with self.assertRaisesMessage(services.ApiError, "Attach up to 5 closure evidence images."):
+            services.update_admin_ticket("KBC-000017", payload, closure_images=[MagicMock(size=1)] * 6)
+        with self.assertRaisesMessage(services.ApiError, "Closure evidence images must be 10 MB or less in total."):
+            services.update_admin_ticket("KBC-000017", payload, closure_images=[MagicMock(size=2_700_000)] * 4)
 
     def test_internal_closure_evidence_is_not_reused_in_submission_notifications(self):
         rows = [

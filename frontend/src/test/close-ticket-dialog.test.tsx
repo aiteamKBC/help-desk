@@ -31,7 +31,7 @@ it("keeps email off by default and only loads the editable draft after opt-in", 
   fetchMock.mockRestore();
 });
 
-it("attaches a selected image to the closure email and allows removing it", async () => {
+it("adds selected and dropped images, previews them, and removes one before emailing", async () => {
   const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({
     available: true,
     recipients: [{ type: "requester", name: "Ayman", email: "ayman@example.com" }],
@@ -43,22 +43,24 @@ it("attaches a selected image to the closure email and allows removing it", asyn
     onNoteChange={() => {}} isSaving={false} onConfirm={onConfirm} />);
 
   fireEvent.click(screen.getByRole("switch", { name: "Send closure email" }));
-  await screen.findByLabelText("Closure evidence image (optional)");
-  expect(screen.getByText("Choose image")).toBeInTheDocument();
-  expect(screen.getByRole("status")).toHaveTextContent("No image selected");
-  const image = new File(["image bytes"], "steps.png", { type: "image/png" });
-  fireEvent.change(screen.getByLabelText("Closure evidence image (optional)"), { target: { files: [image] } });
-  expect(screen.getByText("Change image")).toBeInTheDocument();
-  expect(screen.getByRole("status")).toHaveTextContent("Image selected");
-  expect(screen.getByText("steps.png")).toBeInTheDocument();
+  const input = await screen.findByLabelText("Closure evidence images (optional)");
+  expect(input).toHaveAttribute("multiple");
+  const first = new File(["image one"], "steps.png", { type: "image/png" });
+  const second = new File(["image two"], "result.png", { type: "image/png" });
+  const third = new File(["image three"], "extra.png", { type: "image/png" });
+  fireEvent.change(input, { target: { files: [first, second] } });
+  expect(screen.getByRole("status")).toHaveTextContent("2 images selected");
+  fireEvent.drop(screen.getByRole("group", { name: "Closure image drop zone" }), { dataTransfer: { files: [third] } });
+  expect(screen.getByRole("status")).toHaveTextContent("3 images selected");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Preview result.png" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Preview result.png" }));
+  expect(screen.getByAltText("Preview of result.png")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Remove steps.png" }));
+  expect(screen.getByRole("status")).toHaveTextContent("2 images selected");
   fireEvent.click(screen.getByRole("button", { name: "Close ticket & queue email" }));
   await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({
-    send: true, subject: "Ticket closed", message: "Here is the fix", image,
+    send: true, subject: "Ticket closed", message: "Here is the fix", images: [second, third],
   }));
-  fireEvent.click(screen.getByRole("button", { name: "Remove image" }));
-  expect(screen.queryByText("steps.png")).not.toBeInTheDocument();
-  expect(screen.getByText("Choose image")).toBeInTheDocument();
-  expect(screen.getByRole("status")).toHaveTextContent("No image selected");
 
   fetchMock.mockRestore();
 });
@@ -69,12 +71,28 @@ it("saves closure evidence when email remains off", async () => {
   render(<CloseTicketDialog open onOpenChange={() => {}} ticketId="KBC-2" note="Resolved"
     onNoteChange={() => {}} isSaving={false} onConfirm={onConfirm} />);
 
-  const image = new File(["image bytes"], "proof.png", { type: "image/png" });
-  fireEvent.change(screen.getByLabelText("Closure evidence image (optional)"), { target: { files: [image] } });
-  expect(screen.getByText("proof.png")).toBeInTheDocument();
+  const first = new File(["image one"], "proof.png", { type: "image/png" });
+  const second = new File(["image two"], "proof-2.png", { type: "image/png" });
+  fireEvent.change(screen.getByLabelText("Closure evidence images (optional)"), { target: { files: [first, second] } });
+  expect(screen.getByRole("status")).toHaveTextContent("2 images selected");
   fireEvent.click(screen.getByRole("button", { name: "Close ticket without email" }));
 
-  await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({ send: false, subject: "", message: "", image }));
+  await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({ send: false, subject: "", message: "", images: [first, second] }));
   expect(fetchMock).not.toHaveBeenCalled();
   fetchMock.mockRestore();
+});
+
+it("rejects more than five images without discarding the selected ones", () => {
+  const onConfirm = vi.fn(async () => true);
+  render(<CloseTicketDialog open onOpenChange={() => {}} ticketId="KBC-3" note="Resolved"
+    onNoteChange={() => {}} isSaving={false} onConfirm={onConfirm} />);
+  const input = screen.getByLabelText("Closure evidence images (optional)");
+  const first = new File(["image"], "first.png", { type: "image/png" });
+  fireEvent.change(input, { target: { files: [first] } });
+  const extra = Array.from({ length: 5 }, (_, index) => new File(["image"], `extra-${index}.png`, { type: "image/png" }));
+  fireEvent.drop(screen.getByRole("group", { name: "Closure image drop zone" }), { dataTransfer: { files: extra } });
+  expect(screen.getByRole("alert")).toHaveTextContent("Choose up to 5 images.");
+  expect(screen.getByRole("status")).toHaveTextContent("1 image selected");
+  fireEvent.click(screen.getByRole("button", { name: "Close ticket without email" }));
+  expect(onConfirm).toHaveBeenCalledWith({ send: false, subject: "", message: "", images: [first] });
 });

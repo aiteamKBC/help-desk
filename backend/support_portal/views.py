@@ -368,7 +368,8 @@ def parse_admin_ticket_update_request(request) -> tuple[dict, list, list]:
                 continue
             payload[key] = value
 
-        return payload, list(request.FILES.getlist("documentationFiles")), list(request.FILES.getlist("closureImage"))
+        closure_images = list(request.FILES.getlist("closureImages")) + list(request.FILES.getlist("closureImage"))
+        return payload, list(request.FILES.getlist("documentationFiles")), closure_images
 
     return parse_json_body(request), [], []
 

@@ -290,6 +290,8 @@ SUPPORT_NOTIFICATION_RETRY_BACKOFF_SECONDS = (1.0, 4.0, 15.0)
 SUPPORT_NOTIFICATION_ATTACHMENT_DEFAULT_MAX_FILE_BYTES = 8 * 1024 * 1024
 SUPPORT_NOTIFICATION_ATTACHMENT_DEFAULT_MAX_TOTAL_BYTES = 18 * 1024 * 1024
 CLOSURE_EMAIL_IMAGE_MAX_BYTES = 3 * 1024 * 1024
+CLOSURE_IMAGE_MAX_FILES = 5
+CLOSURE_IMAGE_MAX_TOTAL_BYTES = 10 * 1024 * 1024
 SUPPORT_NOTIFICATION_HISTORY_EVENTS = {
     SUPPORT_NOTIFICATION_EVENT_LEARNER_CREATED: ("submitted_for_learner_created_email_sent", "submitted_for_learner_created_email_failed"),
     SUPPORT_NOTIFICATION_EVENT_LEARNER_CLOSED: ("submitted_for_learner_closed_email_sent", "submitted_for_learner_closed_email_failed"),
@@ -21210,9 +21212,12 @@ def update_admin_ticket(
     if closure_image_files:
         if requested_status != "Closed":
             raise ApiError(400, "Closure evidence can only be added while closing a ticket.")
-        if len(closure_image_files) != 1:
-            raise ApiError(400, "Attach one closure evidence image.")
-        validate_closure_email_image(closure_image_files[0])
+        if len(closure_image_files) > CLOSURE_IMAGE_MAX_FILES:
+            raise ApiError(400, "Attach up to 5 closure evidence images.")
+        if sum(image.size for image in closure_image_files) > CLOSURE_IMAGE_MAX_TOTAL_BYTES:
+            raise ApiError(400, "Closure evidence images must be 10 MB or less in total.")
+        for image in closure_image_files:
+            validate_closure_email_image(image)
 
     if uploaded_documentation_files and requested_documentation is None:
         raise ApiError(400, "Documentation payload is required when uploading documentation attachments.")
@@ -21817,9 +21822,9 @@ def update_admin_ticket(
             and next_status == "Closed"
         )
         if closure_image_files:
-            stored_image = store_uploaded_ticket_attachment(ticket["public_id"], closure_image_files[0])
+            stored_images = store_uploaded_ticket_attachments(ticket["public_id"], closure_image_files)
             closure_evidence_attachments = insert_ticket_attachment_rows(
-                int(ticket["id"]), ticket["public_id"], [stored_image],
+                int(ticket["id"]), ticket["public_id"], stored_images,
                 metadata_overrides={"source": "closure_evidence", "sentWithEmail": send_closure_email},
             )
             if send_closure_email:
@@ -21828,14 +21833,15 @@ def update_admin_ticket(
                     {"name": item["name"], "mimeType": item["mimeType"], "size": item["size"]}
                     for item in closure_email_attachments
                 ]
-            insert_history_event(
-                ticket["id"], "closure_evidence_added", actor,
-                {
-                    "attachmentId": closure_evidence_attachments[0].get("attachmentId"),
-                    "name": closure_evidence_attachments[0]["name"],
-                    "sentWithEmail": send_closure_email,
-                },
-            )
+            for evidence in closure_evidence_attachments:
+                insert_history_event(
+                    ticket["id"], "closure_evidence_added", actor,
+                    {
+                        "attachmentId": evidence.get("attachmentId"),
+                        "name": evidence["name"],
+                        "sentWithEmail": send_closure_email,
+                    },
+                )
         if sanitize_text(ticket.get("status")) != "Closed" and next_status == "Closed":
             insert_history_event(
                 ticket["id"],

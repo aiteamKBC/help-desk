@@ -590,13 +590,16 @@ describe("AgentDashboard runtime", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Closed$/ }));
     fireEvent.change(screen.getByRole("textbox", { name: "Internal note *" }), { target: { value: "Issue resolved" } });
     fireEvent.click(screen.getByRole("switch", { name: "Send closure email" }));
-    const file = new File(["image bytes"], "steps.png", { type: "image/png" });
-    fireEvent.change(await screen.findByLabelText("Closure evidence image (optional)"), { target: { files: [file] } });
+    const files = [
+      new File(["image one"], "steps.png", { type: "image/png" }),
+      new File(["image two"], "result.png", { type: "image/png" }),
+    ];
+    fireEvent.change(await screen.findByLabelText("Closure evidence images (optional)"), { target: { files } });
     fireEvent.click(screen.getByRole("button", { name: "Close ticket & queue email" }));
 
     await waitFor(() => expect(submitted).not.toBeNull());
-    expect((submitted!.get("closureImage") as File).name).toBe("steps.png");
-    expect((submitted!.get("closureImage") as File).size).toBe(file.size);
+    expect((submitted!.getAll("closureImages") as File[]).map((file) => file.name)).toEqual(["steps.png", "result.png"]);
+    expect((submitted!.getAll("closureImages") as File[]).map((file) => file.size)).toEqual(files.map((file) => file.size));
     expect(JSON.parse(String(submitted!.get("closureNotification")))).toEqual({
       send: true, subject: "Ticket closed", message: "See attached",
     });
@@ -613,7 +616,7 @@ describe("AgentDashboard runtime", () => {
       if (url.endsWith("/closure-email-draft")) draftRequested = true;
       if (url === "/api/admin/tickets/KBC-000001" && init?.method === "POST") {
         submitted = init.body as FormData;
-        detail = { ...detail, ticket: { ...detail.ticket, status: "Closed", evidenceCount: 1 } };
+          detail = { ...detail, ticket: { ...detail.ticket, status: "Closed", evidenceCount: 2 } };
         return new Response(JSON.stringify(detail), { status: 200 });
       }
       if (url.startsWith("/api/admin/tickets") && !url.includes("/metrics")) {
@@ -626,12 +629,15 @@ describe("AgentDashboard runtime", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Change status for KBC-000001" }));
     fireEvent.click(screen.getByRole("button", { name: /^Closed$/ }));
     fireEvent.change(screen.getByRole("textbox", { name: "Internal note *" }), { target: { value: "Resolved with proof" } });
-    const file = new File(["image bytes"], "proof.png", { type: "image/png" });
-    fireEvent.change(await screen.findByLabelText("Closure evidence image (optional)"), { target: { files: [file] } });
+    const files = [
+      new File(["image one"], "proof.png", { type: "image/png" }),
+      new File(["image two"], "proof-2.png", { type: "image/png" }),
+    ];
+    fireEvent.change(await screen.findByLabelText("Closure evidence images (optional)"), { target: { files } });
     fireEvent.click(screen.getByRole("button", { name: "Close ticket without email" }));
 
     await waitFor(() => expect(submitted).not.toBeNull());
-    expect((submitted!.get("closureImage") as File).name).toBe("proof.png");
+    expect((submitted!.getAll("closureImages") as File[]).map((file) => file.name)).toEqual(["proof.png", "proof-2.png"]);
     expect(JSON.parse(String(submitted!.get("closureNotification")))).toEqual({ send: false, subject: "", message: "" });
     expect(submitted!.get("note")).toBe("Resolved with proof");
     expect(draftRequested).toBe(false);
@@ -1927,6 +1933,15 @@ describe("AgentDashboard runtime", () => {
               metadata: { source: "closure_evidence" },
               createdAt: "2026-06-14T11:00:00.000Z",
             },
+            {
+              id: 506,
+              name: "closure-result.png",
+              mimeType: "image/png",
+              size: 2048,
+              storageUrl: "data:image/png;base64,cmVzdWx0",
+              metadata: { source: "closure_evidence" },
+              createdAt: "2026-06-14T11:00:00.000Z",
+            },
           ],
         }), { status: 200, headers: { "Content-Type": "application/json" } });
       }
@@ -1957,26 +1972,29 @@ describe("AgentDashboard runtime", () => {
     expect(within(dialog).getByText("screenshot.png")).toBeInTheDocument();
     expect(within(dialog).getByAltText("screenshot.png")).toBeInTheDocument();
     expect(within(dialog).getByText("Requester images & files (4)")).toBeInTheDocument();
-    expect(within(dialog).getByText("Closure evidence (1)")).toBeInTheDocument();
+    expect(within(dialog).getByText("Closure evidence (2)")).toBeInTheDocument();
     expect(within(dialog).getByText("closure-proof.png")).toBeInTheDocument();
+    expect(within(dialog).getByText("closure-result.png")).toBeInTheDocument();
 
     fireEvent.click(within(dialog).getByRole("button", { name: /^screenshot\.png / }));
     expect(await screen.findByRole("heading", { name: "screenshot.png" })).toBeInTheDocument();
-    expect(screen.getByText("Image 1 of 4")).toBeInTheDocument();
+    expect(screen.getByText("Image 1 of 5")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Previous image" })).toBeDisabled();
 
     fireEvent.click(screen.getByRole("button", { name: "Next image" }));
     expect(await screen.findByRole("heading", { name: "screenshot-2.png" })).toBeInTheDocument();
-    expect(screen.getByText("Image 2 of 4")).toBeInTheDocument();
+    expect(screen.getByText("Image 2 of 5")).toBeInTheDocument();
 
     fireEvent.keyDown(screen.getByRole("button", { name: "Next image" }), { key: "ArrowRight" });
     expect(await screen.findByRole("heading", { name: "screenshot-3.png" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Next image" }));
     expect(await screen.findByRole("heading", { name: "closure-proof.png" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Next image" }));
+    expect(await screen.findByRole("heading", { name: "closure-result.png" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next image" })).toBeDisabled();
 
     fireEvent.keyDown(screen.getByRole("button", { name: "Previous image" }), { key: "ArrowLeft" });
-    expect(await screen.findByRole("heading", { name: "screenshot-3.png" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "closure-proof.png" })).toBeInTheDocument();
 
     globalThis.fetch = originalFetch;
   });

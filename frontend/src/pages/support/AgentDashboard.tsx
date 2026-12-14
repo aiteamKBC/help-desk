@@ -1234,13 +1234,13 @@ function buildAdminJsonHeaders() {
 
 function submitAdminTicketUpdate(ticketId: string, body: Record<string, unknown>, documentationFiles: File[] = []) {
   const notification = body.closureNotification as ClosureNotificationInput | undefined;
-  const image = notification?.image;
+  const images = notification?.images || [];
   const requestBody = notification ? { ...body, closureNotification: {
     send: notification.send, subject: notification.subject, message: notification.message,
   } } : body;
   const url = `/api/admin/tickets/${encodeURIComponent(ticketId)}`;
 
-  if (!image && documentationFiles.length === 0) {
+  if (images.length === 0 && documentationFiles.length === 0) {
     return fetch(url, { method: "PATCH", headers: buildAdminJsonHeaders(), body: JSON.stringify(requestBody) });
   }
 
@@ -1250,7 +1250,7 @@ function submitAdminTicketUpdate(ticketId: string, body: Record<string, unknown>
       ? JSON.stringify(value) : value == null ? "" : String(value));
   });
   documentationFiles.forEach((file) => formData.append("documentationFiles", file, file.name || "attachment"));
-  if (image) formData.append("closureImage", image, image.name);
+  images.forEach((image) => formData.append("closureImages", image, image.name));
   return fetch(url, { method: "POST", headers: buildCsrfHeaders(), body: formData });
 }
 
