@@ -545,10 +545,9 @@ describe("AgentDashboard runtime", () => {
     const trigger = await screen.findByRole("button", { name: "Change status for KBC-000001" });
     fireEvent.click(trigger);
     fireEvent.click(screen.getByRole("button", { name: /^Closed$/ }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Reason for status change" }), { target: { value: "Issue resolved" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Internal note *" }), { target: { value: "Issue resolved" } });
     expect(patches).toHaveLength(0);
-    fireEvent.click(screen.getByRole("button", { name: "Confirm change" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Close ticket without email" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close ticket without email" }));
     await waitFor(() => expect(patches).toEqual([{
       status: "Closed",
       statusReason: "Closed via Agent",
@@ -589,9 +588,8 @@ describe("AgentDashboard runtime", () => {
     render(<MemoryRouter initialEntries={["/admin"]}><AgentDashboard /></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: "Change status for KBC-000001" }));
     fireEvent.click(screen.getByRole("button", { name: /^Closed$/ }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Reason for status change" }), { target: { value: "Issue resolved" } });
-    fireEvent.click(screen.getByRole("button", { name: "Confirm change" }));
-    fireEvent.click(await screen.findByRole("switch", { name: "Send closure email" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Internal note *" }), { target: { value: "Issue resolved" } });
+    fireEvent.click(screen.getByRole("switch", { name: "Send closure email" }));
     const file = new File(["image bytes"], "steps.png", { type: "image/png" });
     fireEvent.change(await screen.findByLabelText("Closure evidence image (optional)"), { target: { files: [file] } });
     fireEvent.click(screen.getByRole("button", { name: "Close ticket & queue email" }));
@@ -627,8 +625,7 @@ describe("AgentDashboard runtime", () => {
     render(<MemoryRouter initialEntries={["/admin"]}><AgentDashboard /></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: "Change status for KBC-000001" }));
     fireEvent.click(screen.getByRole("button", { name: /^Closed$/ }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Reason for status change" }), { target: { value: "Resolved with proof" } });
-    fireEvent.click(screen.getByRole("button", { name: "Confirm change" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Internal note *" }), { target: { value: "Resolved with proof" } });
     const file = new File(["image bytes"], "proof.png", { type: "image/png" });
     fireEvent.change(await screen.findByLabelText("Closure evidence image (optional)"), { target: { files: [file] } });
     fireEvent.click(screen.getByRole("button", { name: "Close ticket without email" }));
@@ -787,8 +784,8 @@ describe("AgentDashboard runtime", () => {
     await screen.findByText("KBC-000101");
     const selectPeriod = async (name: string) => {
       fireEvent.click(screen.getByRole("button", { name: "Filter tickets by creation date" }));
-      fireEvent.click(await screen.findByRole("button", { name, exact: true }));
-      fireEvent.keyDown(screen.getByRole("button", { name, exact: true }), { key: "Escape" });
+      fireEvent.click(await screen.findByRole("button", { name: (accessibleName) => accessibleName === name }));
+      fireEvent.keyDown(screen.getByRole("button", { name: (accessibleName) => accessibleName === name }), { key: "Escape" });
     };
     const expectOpenCount = (count: string) => {
       expect(within(screen.getByRole("button", { name: /Open Tickets/ })).getByText(count, { exact: true })).toBeInTheDocument();
@@ -865,8 +862,8 @@ describe("AgentDashboard runtime", () => {
     await screen.findByText("Page 2 of 2");
 
     fireEvent.click(screen.getByRole("button", { name: "Filter tickets by creation date" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Today", exact: true }));
-    fireEvent.keyDown(screen.getByRole("button", { name: "Today", exact: true }), { key: "Escape" });
+    fireEvent.click(await screen.findByRole("button", { name: /^Today$/ }));
+    fireEvent.keyDown(screen.getByRole("button", { name: /^Today$/ }), { key: "Escape" });
     await screen.findByText("No tickets match the current filters for today.");
     const expectedFrom = new Date(2026, 5, 14).toISOString();
     const expectedBefore = new Date(2026, 5, 15).toISOString();

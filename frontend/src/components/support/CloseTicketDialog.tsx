@@ -26,22 +26,24 @@ interface ClosureEmailDraft {
   previewHtml: string;
 }
 
-export function CloseTicketDialog({
+export function CloseTicketForm({
   open,
-  onOpenChange,
   ticketId,
   note,
   onNoteChange,
   isSaving,
+  onClose,
   onConfirm,
+  showHeader = true,
 }: {
   open: boolean;
-  onOpenChange: (open: boolean) => void;
   ticketId: string;
   note: string;
   onNoteChange: (value: string) => void;
   isSaving: boolean;
+  onClose: () => void;
   onConfirm: (notification: ClosureNotificationInput) => Promise<boolean>;
+  showHeader?: boolean;
 }) {
   const [sendEmail, setSendEmail] = useState(false);
   const [draft, setDraft] = useState<ClosureEmailDraft | null>(null);
@@ -101,7 +103,7 @@ export function CloseTicketDialog({
   async function confirm() {
     if (!trimmedNote || !emailReady || imageError) return;
     const didClose = await onConfirm({ send: sendEmail, subject: subject.trim(), message: message.trim(), ...(image ? { image } : {}) });
-    if (didClose) onOpenChange(false);
+    if (didClose) onClose();
   }
 
   function selectImage(file: File | null) {
@@ -120,12 +122,11 @@ export function CloseTicketDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(nextOpen) => !isSaving && onOpenChange(nextOpen)}>
-      <DialogContent className="max-h-[92vh] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-4xl">
-        <DialogHeader>
+    <>
+      {showHeader ? <DialogHeader>
           <DialogTitle>Close Ticket {ticketId}</DialogTitle>
           <DialogDescription>Record the internal reason, then choose whether the requester should receive an email.</DialogDescription>
-        </DialogHeader>
+      </DialogHeader> : null}
 
         <div className="space-y-5">
           <div className="space-y-2">
@@ -199,12 +200,38 @@ export function CloseTicketDialog({
         </div>
 
         <DialogFooter className="gap-2">
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isSaving}>Cancel</Button>
+          <Button type="button" variant="outline" onClick={onClose} disabled={isSaving}>Cancel</Button>
           <Button type="button" variant="destructive" onClick={() => void confirm()} disabled={isSaving || !trimmedNote || !emailReady || Boolean(imageError)}>
             {isSaving ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : <X className="mr-2 h-4 w-4" />}
             {sendEmail ? "Close ticket & queue email" : "Close ticket without email"}
           </Button>
         </DialogFooter>
+    </>
+  );
+}
+
+export function CloseTicketDialog({
+  open,
+  onOpenChange,
+  ticketId,
+  note,
+  onNoteChange,
+  isSaving,
+  onConfirm,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  ticketId: string;
+  note: string;
+  onNoteChange: (value: string) => void;
+  isSaving: boolean;
+  onConfirm: (notification: ClosureNotificationInput) => Promise<boolean>;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={(nextOpen) => !isSaving && onOpenChange(nextOpen)}>
+      <DialogContent className="max-h-[92vh] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-4xl">
+        <CloseTicketForm open={open} ticketId={ticketId} note={note} onNoteChange={onNoteChange}
+          isSaving={isSaving} onClose={() => onOpenChange(false)} onConfirm={onConfirm} />
       </DialogContent>
     </Dialog>
   );

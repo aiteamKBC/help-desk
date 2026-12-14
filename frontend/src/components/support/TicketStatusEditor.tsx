@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { StatusBadge } from "@/components/support/StatusBadge";
-import { CloseTicketDialog, type ClosureNotificationInput } from "@/components/support/CloseTicketDialog";
+import { CloseTicketForm, type ClosureNotificationInput } from "@/components/support/CloseTicketDialog";
 
 type TicketStatus = "Open" | "Pending" | "Closed";
 
@@ -20,16 +20,11 @@ export function TicketStatusEditor({ ticketId, status, label, disabled, onConfir
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [closeDialogOpen, setCloseDialogOpen] = useState(false);
   const inFlight = useRef(false);
+  const isClosing = nextStatus === "Closed" && status !== "Closed";
 
   async function confirm() {
-    if (inFlight.current || disabled || nextStatus === status || !note.trim()) return;
-    if (nextStatus === "Closed") {
-      setOpen(false);
-      setCloseDialogOpen(true);
-      return;
-    }
+    if (inFlight.current || disabled || nextStatus === status || nextStatus === "Closed" || !note.trim()) return;
     inFlight.current = true;
     setSaving(true);
     setError("");
@@ -45,7 +40,7 @@ export function TicketStatusEditor({ ticketId, status, label, disabled, onConfir
   }
 
   async function confirmClose(closureNotification: ClosureNotificationInput) {
-    if (inFlight.current || disabled || !note.trim()) return false;
+    if (inFlight.current || disabled || !isClosing || !note.trim()) return false;
     inFlight.current = true;
     setSaving(true);
     setError("");
@@ -79,7 +74,7 @@ export function TicketStatusEditor({ ticketId, status, label, disabled, onConfir
             {!disabled && <ChevronDown className="h-3 w-3 text-muted-foreground" />}
           </button>
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-[min(32rem,calc(100vw-2rem))] space-y-4 rounded-2xl p-5" aria-label={`Update status for ${ticketId}`}>
+        <PopoverContent align="start" className={`${isClosing ? "w-[min(44rem,calc(100vw-2rem))] max-h-[85vh] overflow-y-auto" : "w-[min(32rem,calc(100vw-2rem))]"} space-y-4 rounded-2xl p-5`} aria-label={`Update status for ${ticketId}`}>
           <div className="text-sm font-semibold">Update status · {ticketId}</div>
           <div className="flex flex-wrap gap-2" role="group" aria-label="New ticket status">
             {(["Open", "Pending", "Closed"] as const).map((value) => (
@@ -89,21 +84,25 @@ export function TicketStatusEditor({ ticketId, status, label, disabled, onConfir
               </Button>
             ))}
           </div>
-          <Textarea aria-label="Reason for status change" placeholder="Add an internal note (required)"
-            className="min-h-36 resize-y" value={note} onChange={(event) => setNote(event.target.value)} disabled={saving} />
-          {nextStatus === "Closed" && <p className="text-xs text-muted-foreground">Closing follows the ticket's usual notification workflow.</p>}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" size="sm" disabled={saving} onClick={() => setOpen(false)}>Cancel</Button>
-            <Button type="button" size="sm" disabled={saving || disabled || nextStatus === status || !note.trim()} onClick={() => void confirm()}>
-              {saving && <LoaderCircle className="mr-2 h-3 w-3 animate-spin" />}
-              {saving ? "Saving..." : "Confirm change"}
-            </Button>
-          </div>
+          {isClosing ? (
+            <CloseTicketForm open={open} ticketId={ticketId} note={note} onNoteChange={setNote}
+              isSaving={saving} onClose={() => setOpen(false)} onConfirm={confirmClose} showHeader={false} />
+          ) : (
+            <>
+              <Textarea aria-label="Reason for status change" placeholder="Add an internal note (required)"
+                className="min-h-36 resize-y" value={note} onChange={(event) => setNote(event.target.value)} disabled={saving} />
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="outline" size="sm" disabled={saving} onClick={() => setOpen(false)}>Cancel</Button>
+                <Button type="button" size="sm" disabled={saving || disabled || nextStatus === status || !note.trim()} onClick={() => void confirm()}>
+                  {saving && <LoaderCircle className="mr-2 h-3 w-3 animate-spin" />}
+                  {saving ? "Saving..." : "Confirm change"}
+                </Button>
+              </div>
+            </>
+          )}
         </PopoverContent>
       </Popover>
-      <CloseTicketDialog open={closeDialogOpen} onOpenChange={setCloseDialogOpen} ticketId={ticketId}
-        note={note} onNoteChange={setNote} isSaving={saving} onConfirm={confirmClose} />
     </span>
   );
 }
