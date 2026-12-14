@@ -7762,35 +7762,29 @@ const AgentDashboard = () => {
                         </td>
                         {useCompactDashboardTable ? (
                           <td className={dashboardCellClassName}>
-                            <TicketStatusEditor ticketId={ticket.id} status={ticket.status} label={getDisplayedTicketStatus(ticket)}
-                              disabled={!hasFullAdminAccess || Boolean(ticket.isArchived)}
-                              onConfirm={(status, note, closureNotification) => updateDashboardTicketStatus(ticket, status, note, closureNotification)} />
-                            <div className="mt-2 text-xs text-muted-foreground">
-                              {getDisplayedTicketStatusReason(ticket)}
-                            </div>
-                            {ticket.status === "Closed" ? (
-                              <Button type="button" size="sm" variant="link" className="mt-1 h-8 px-2 text-xs"
-                                aria-label={`View closure details for ${ticket.id}`}
-                                onClick={(event) => { event.stopPropagation(); setClosureDetailsTicketId(ticket.id); }}
-                                onKeyDown={(event) => event.stopPropagation()}>
-                                View closure details
-                              </Button>
-                            ) : null}
-                          </td>
-                        ) : (
-                          <>
-                            <td className={dashboardCellClassName}>
+                            <div className="flex flex-wrap items-center gap-2">
                               <TicketStatusEditor ticketId={ticket.id} status={ticket.status} label={getDisplayedTicketStatus(ticket)}
                                 disabled={!hasFullAdminAccess || Boolean(ticket.isArchived)}
                                 onConfirm={(status, note, closureNotification) => updateDashboardTicketStatus(ticket, status, note, closureNotification)} />
                               {ticket.status === "Closed" ? (
-                                <Button type="button" size="sm" variant="link" className="mt-1 h-8 px-2 text-xs"
-                                  aria-label={`View closure details for ${ticket.id}`}
-                                  onClick={(event) => { event.stopPropagation(); setClosureDetailsTicketId(ticket.id); }}
-                                  onKeyDown={(event) => event.stopPropagation()}>
-                                  View closure details
-                                </Button>
+                                <ClosureDetailsButton ticketId={ticket.id} compact onOpen={() => setClosureDetailsTicketId(ticket.id)} />
                               ) : null}
+                            </div>
+                            <div className="mt-2 text-xs text-muted-foreground">
+                              {getDisplayedTicketStatusReason(ticket)}
+                            </div>
+                          </td>
+                        ) : (
+                          <>
+                            <td className={dashboardCellClassName}>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <TicketStatusEditor ticketId={ticket.id} status={ticket.status} label={getDisplayedTicketStatus(ticket)}
+                                  disabled={!hasFullAdminAccess || Boolean(ticket.isArchived)}
+                                  onConfirm={(status, note, closureNotification) => updateDashboardTicketStatus(ticket, status, note, closureNotification)} />
+                                {ticket.status === "Closed" ? (
+                                  <ClosureDetailsButton ticketId={ticket.id} onOpen={() => setClosureDetailsTicketId(ticket.id)} />
+                                ) : null}
+                              </div>
                             </td>
                             <td className={cn(dashboardCellClassName, "text-muted-foreground")}>{getDisplayedTicketStatusReason(ticket)}</td>
                           </>
@@ -18399,6 +18393,24 @@ function filterDashboardTicketsByAssignee(
   return tickets.filter((ticket) =>
     ticket.assignedAgentId === agentId
     || isTicketLinkedToEscalationAgent(ticket, agentId),
+  );
+}
+
+function ClosureDetailsButton({ ticketId, compact = false, onOpen }: { ticketId: string; compact?: boolean; onOpen: () => void }) {
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      className="h-8 max-w-full gap-1.5 rounded-lg border-border/80 bg-background px-2.5 text-[11px] font-semibold text-foreground shadow-sm hover:border-primary/30 hover:bg-primary/5 hover:text-primary"
+      aria-label={`View closure details for ${ticketId}`}
+      onClick={(event) => { event.stopPropagation(); onOpen(); }}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      <FileText className="h-3.5 w-3.5 shrink-0 text-primary/80" aria-hidden="true" />
+      <span className="truncate">{compact ? "Details" : "Closure details"}</span>
+      {!compact ? <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
+    </Button>
   );
 }
 

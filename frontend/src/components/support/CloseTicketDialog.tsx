@@ -122,13 +122,13 @@ export function CloseTicketForm({
   }
 
   return (
-    <>
-      {showHeader ? <DialogHeader>
+    <div className="flex min-h-0 flex-1 flex-col">
+      {showHeader ? <DialogHeader className="shrink-0 border-b px-5 py-5 pr-12 sm:px-6">
           <DialogTitle>Close Ticket {ticketId}</DialogTitle>
           <DialogDescription>Record the internal reason, then choose whether the requester should receive an email.</DialogDescription>
       </DialogHeader> : null}
 
-        <div className="space-y-5">
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-6">
           <div className="space-y-2">
             <Label htmlFor={`close-note-${ticketId}`}>Internal note *</Label>
             <Textarea id={`close-note-${ticketId}`} className="min-h-36 resize-y" value={note} onChange={(event) => onNoteChange(event.target.value)}
@@ -199,14 +199,14 @@ export function CloseTicketForm({
           </div>
         </div>
 
-        <DialogFooter className="gap-2">
+        <DialogFooter className="shrink-0 gap-2 border-t px-5 py-4 sm:px-6">
           <Button type="button" variant="outline" onClick={onClose} disabled={isSaving}>Cancel</Button>
           <Button type="button" variant="destructive" onClick={() => void confirm()} disabled={isSaving || !trimmedNote || !emailReady || Boolean(imageError)}>
             {isSaving ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : <X className="mr-2 h-4 w-4" />}
             {sendEmail ? "Close ticket & queue email" : "Close ticket without email"}
           </Button>
         </DialogFooter>
-    </>
+    </div>
   );
 }
 
@@ -229,7 +229,7 @@ export function CloseTicketDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !isSaving && onOpenChange(nextOpen)}>
-      <DialogContent className="max-h-[92vh] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-4xl">
+      <DialogContent className="flex max-h-[92dvh] w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
         <CloseTicketForm open={open} ticketId={ticketId} note={note} onNoteChange={onNoteChange}
           isSaving={isSaving} onClose={() => onOpenChange(false)} onConfirm={onConfirm} />
       </DialogContent>
