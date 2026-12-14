@@ -49,3 +49,39 @@ it("does not present an unrelated note or claim that an email was skipped", asyn
   expect(screen.getByText("No closure email record")).toBeInTheDocument();
   expect(screen.queryByText("Later note")).not.toBeInTheDocument();
 });
+
+it("shows closure evidence even when no email was requested", async () => {
+  const noEmailDetail = {
+    ...detail,
+    history: [
+      { id: 9, eventType: "closure_email_skipped", actorLabel: "Support Admin", payload: { send: false }, createdAt: "2026-12-05T12:00:02Z" },
+      { id: 8, eventType: "internal_note", actorLabel: "Support Admin", payload: { note: "Fixed and checked" }, createdAt: "2026-12-05T12:00:01Z" },
+      { id: 7, eventType: "status_changed", actorLabel: "Support Admin", payload: { from: "Pending", to: "Closed" }, createdAt: "2026-12-05T12:00:00Z" },
+    ],
+    attachments: [
+      { id: 1, name: "request.png", mimeType: "image/png", storageUrl: "/request.png", metadata: {} },
+      { id: 2, name: "proof.png", mimeType: "image/png", storageUrl: "/proof.png", metadata: { source: "closure_evidence" } },
+    ],
+  };
+  render(<TicketClosureDetailsDialog ticketId="KBC-TEST" onClose={vi.fn()} loadTicket={async () => noEmailDetail} onViewActivity={vi.fn()} />);
+
+  expect(await screen.findByText("proof.png")).toBeInTheDocument();
+  expect(screen.getByRole("img", { name: "proof.png" })).toHaveClass("w-full", "object-contain");
+  expect(screen.getByText("No closure email requested")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open full size" })).toHaveAttribute("href", "/proof.png");
+  expect(screen.queryByText("request.png")).not.toBeInTheDocument();
+});
+
+it("shows an image attached to a closure email in the same quick view", async () => {
+  const emailedDetail = {
+    ...detail,
+    attachments: [
+      { id: 3, name: "emailed-proof.png", mimeType: "image/png", storageUrl: "/emailed-proof.png", metadata: { source: "closure_email" } },
+    ],
+  };
+  render(<TicketClosureDetailsDialog ticketId="KBC-TEST" onClose={vi.fn()} loadTicket={async () => emailedDetail} onViewActivity={vi.fn()} />);
+
+  expect(await screen.findByRole("img", { name: "emailed-proof.png" })).toBeInTheDocument();
+  expect(screen.getByText("Closure email queued")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open full size" })).toHaveAttribute("href", "/emailed-proof.png");
+});

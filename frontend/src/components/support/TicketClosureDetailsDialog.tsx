@@ -20,6 +20,13 @@ interface ClosureTicketDetail {
     resolvedBy?: { name?: string; resolvedAt?: string };
   };
   history: ClosureHistoryItem[];
+  attachments?: Array<{
+    id: number;
+    name: string;
+    mimeType: string | null;
+    storageUrl: string | null;
+    metadata: Record<string, unknown>;
+  }>;
 }
 
 function textValue(value: unknown) {
@@ -82,6 +89,10 @@ export function TicketClosureDetailsDialog({ ticketId, onClose, loadTicket, onVi
   }, [ticketId]);
 
   const closure = detail?.ticket.status === "Closed" ? getClosureDetails(detail) : null;
+  const closureEvidence = detail?.attachments?.filter((attachment) => {
+    const source = textValue(attachment.metadata?.source).toLowerCase();
+    return source === "closure_evidence" || source === "closure_email";
+  }) || [];
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -101,6 +112,26 @@ export function TicketClosureDetailsDialog({ ticketId, onClose, loadTicket, onVi
             </div>
             <div className="rounded-xl border bg-secondary/25 p-3"><div className="text-xs text-muted-foreground">Status reason</div><div className="mt-1 font-medium">{closure.reason}</div></div>
             <div className="rounded-xl border bg-secondary/25 p-3"><div className="text-xs text-muted-foreground">Internal closing note</div><div className="mt-2 whitespace-pre-wrap break-words leading-6">{closure.note || "No closing note recorded."}</div></div>
+            <div className="rounded-xl border bg-secondary/25 p-3">
+              <div className="text-xs text-muted-foreground">Closure evidence{closureEvidence.length ? ` (${closureEvidence.length})` : ""}</div>
+              {closureEvidence.length ? (
+                <div className="mt-3 space-y-3">
+                  {closureEvidence.map((attachment) => (
+                    <div key={attachment.id} className="space-y-2 rounded-lg border bg-background p-3">
+                      {(attachment.mimeType || "").startsWith("image/") && attachment.storageUrl ? (
+                        <div className="flex min-h-36 items-center justify-center overflow-hidden rounded-lg border bg-secondary/20">
+                          <img src={attachment.storageUrl} alt={attachment.name} className="max-h-80 w-full object-contain" />
+                        </div>
+                      ) : null}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="min-w-0 break-all font-medium" title={attachment.name}>{attachment.name}</span>
+                        {attachment.storageUrl ? <a href={attachment.storageUrl} target="_blank" rel="noopener noreferrer" className="shrink-0 font-medium text-primary underline">Open full size</a> : null}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : <div className="mt-1 text-muted-foreground">No closure evidence attached.</div>}
+            </div>
             <div className="rounded-xl border bg-secondary/25 p-3"><div className="text-xs text-muted-foreground">Email choice</div><div className="mt-1 font-medium">{closure.email}</div>{closure.emailSubject ? <div className="mt-2 break-words"><span className="font-medium">Subject: </span>{closure.emailSubject}</div> : null}{closure.emailMessage ? <div className="mt-2 whitespace-pre-wrap break-words">{closure.emailMessage}</div> : null}</div>
           </div>
         ) : null}

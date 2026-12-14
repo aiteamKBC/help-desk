@@ -1218,6 +1218,8 @@ const nonRequesterAttachmentSources = new Set([
   "documentation_card",
   "coverage_tutor_request",
   "coverage_tutor_follow_up",
+  "closure_email",
+  "closure_evidence",
 ]);
 
 function getDefaultDashboardSortOrder(isLearningPlanCoverageSection: boolean): DashboardSortOrder {
@@ -7865,8 +7867,8 @@ const AgentDashboard = () => {
                           <button
                             type="button"
                             onClick={() => void openAttachmentPopup(ticket)}
-                            title="View the requester's note and images"
-                            aria-label={`View note and images for ticket ${ticket.id}`}
+                            title="View the ticket note and evidence"
+                            aria-label={`View note and evidence for ticket ${ticket.id}`}
                             className={cn(
                               "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
                               ticket.evidenceCount > 0
@@ -9469,6 +9471,7 @@ const AgentDashboard = () => {
               {isActiveCoverageTicket && activeCoverageDocumentationDraft ? (
                 <CoverageTicketWorkspace
                   ticket={activeDetail.ticket}
+                  attachments={activeDetail.attachments}
                   history={activeDetail.history}
                   draft={activeCoverageDocumentationDraft}
                   currentAdmin={session}
@@ -9856,6 +9859,8 @@ const AgentDashboard = () => {
                       ) : null}
                     </div>
 
+                    <ClosureEvidenceList attachments={activeDetail.attachments} />
+
                   </TabsContent>
                 </Tabs>
               </div>
@@ -10002,7 +10007,7 @@ const AgentDashboard = () => {
               ) : null}
             </DialogTitle>
             <DialogDescription>
-              The note and images the requester submitted with this ticket.
+              The requester's note and attachments, plus any closure evidence saved by support.
             </DialogDescription>
           </DialogHeader>
 
@@ -10017,6 +10022,7 @@ const AgentDashboard = () => {
           ) : attachmentPopupDetail ? (
             (() => {
               const requesterAttachments = getRequesterEvidenceAttachments(attachmentPopupDetail.attachments);
+              const closureAttachments = getClosureEvidenceAttachments(attachmentPopupDetail.attachments);
               const noteText = attachmentPopupDetail.ticket.inquiry?.trim();
               return (
                 <div className="max-h-[70vh] space-y-4 overflow-y-auto">
@@ -10028,17 +10034,19 @@ const AgentDashboard = () => {
                       {noteText || "No note was submitted."}
                     </div>
                   </section>
-                  <section>
-                    <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                      Images &amp; files{requesterAttachments.length > 0 ? ` (${requesterAttachments.length})` : ""}
-                    </div>
-                    {requesterAttachments.length === 0 ? (
-                      <div className="rounded-xl border bg-background p-3 text-sm text-muted-foreground">
-                        No images or files were attached to this ticket.
+                  {[
+                    { title: "Requester images & files", files: requesterAttachments, empty: "No requester images or files were attached." },
+                    { title: "Closure evidence", files: closureAttachments, empty: "No closure evidence was attached." },
+                  ].map((section) => (
+                    <section key={section.title}>
+                      <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                        {section.title}{section.files.length > 0 ? ` (${section.files.length})` : ""}
                       </div>
-                    ) : (
-                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                        {requesterAttachments.map((file) => {
+                      {section.files.length === 0 ? (
+                        <div className="rounded-xl border bg-background p-3 text-sm text-muted-foreground">{section.empty}</div>
+                      ) : (
+                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                          {section.files.map((file) => {
                           const isImage = (file.mimeType || "").startsWith("image/");
                           return (
                             <button
@@ -10074,10 +10082,11 @@ const AgentDashboard = () => {
                               </div>
                             </button>
                           );
-                        })}
-                      </div>
-                    )}
-                  </section>
+                          })}
+                        </div>
+                      )}
+                    </section>
+                  ))}
                 </div>
               );
             })()
@@ -10087,7 +10096,7 @@ const AgentDashboard = () => {
 
       <AttachmentPreviewDialog
         attachment={attachmentPopupPreview}
-        imageAttachments={getNavigableRequesterImages(attachmentPopupDetail?.attachments || [])}
+        imageAttachments={getNavigableEvidenceImages(attachmentPopupDetail?.attachments || [])}
         onNavigate={setAttachmentPopupPreview}
         onClose={() => setAttachmentPopupPreview(null)}
       />
@@ -12174,6 +12183,7 @@ const CoverageTicketDetailsPanel = ({
 
 const CoverageTicketWorkspace = ({
   ticket,
+  attachments,
   history,
   draft,
   currentAdmin,
@@ -12212,6 +12222,7 @@ const CoverageTicketWorkspace = ({
   onConfirmTutorSession,
 }: {
   ticket: TicketDetail;
+  attachments: AttachmentItem[];
   history: HistoryItem[];
   draft: AdminDocumentation;
   currentAdmin: AdminSession | null;
@@ -14395,6 +14406,7 @@ const CoverageTicketWorkspace = ({
             onCloseTicket={onCloseTicket}
             onSaveDetails={onSaveDetails}
           />
+          <ClosureEvidenceList attachments={attachments} />
         </TabsContent>
       </Tabs>
 
@@ -17471,12 +17483,51 @@ function getCoverageAttachmentPreviewKind(file: Pick<CoverageCardAttachment, "mi
   return "unsupported";
 }
 
+function ClosureEvidenceList({ attachments }: { attachments: AttachmentItem[] }) {
+  const files = getClosureEvidenceAttachments(attachments);
+  if (files.length === 0) return null;
+
+  return (
+    <section className="space-y-2 rounded-2xl border p-4">
+      <div className="text-sm font-semibold">Closure evidence</div>
+      <p className="text-xs text-muted-foreground">Saved on this ticket for support staff.</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {files.map((file) => (
+          <div key={file.id} className="flex items-center gap-3 rounded-xl border bg-secondary/20 p-3">
+            {(file.mimeType || "").startsWith("image/") && file.storageUrl ? (
+              <span className="h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-secondary/40">
+                <AttachmentThumbnail src={file.storageUrl} alt={file.name} />
+              </span>
+            ) : <FileText className="h-8 w-8 shrink-0 text-muted-foreground" />}
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-medium" title={file.name}>{file.name}</div>
+              <div className="text-xs text-muted-foreground">{formatBytes(file.size)}</div>
+            </div>
+            {file.storageUrl ? (
+              <Button type="button" variant="outline" size="sm" onClick={() => window.open(file.storageUrl || "", "_blank", "noopener,noreferrer")}>Open</Button>
+            ) : null}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function getRequesterEvidenceAttachments(attachments: AttachmentItem[]): AttachmentItem[] {
   return attachments.filter((attachment) => {
     const source = typeof attachment.metadata?.source === "string"
       ? attachment.metadata.source.trim().toLowerCase()
       : "";
     return !nonRequesterAttachmentSources.has(source);
+  });
+}
+
+function getClosureEvidenceAttachments(attachments: AttachmentItem[]): AttachmentItem[] {
+  return attachments.filter((attachment) => {
+    const source = typeof attachment.metadata?.source === "string"
+      ? attachment.metadata.source.trim().toLowerCase()
+      : "";
+    return source === "closure_evidence" || source === "closure_email";
   });
 }
 
@@ -17495,6 +17546,13 @@ function getNavigableRequesterImages(attachments: AttachmentItem[]): AttachmentP
     .filter((file) => Boolean(file.storageUrl))
     .map(toAttachmentPreviewItem)
     .filter((file) => getAttachmentPreviewKind(file) === "image");
+}
+
+function getNavigableEvidenceImages(attachments: AttachmentItem[]): AttachmentPreviewItem[] {
+  return [...getNavigableRequesterImages(attachments), ...getClosureEvidenceAttachments(attachments)
+    .filter((file) => Boolean(file.storageUrl))
+    .map(toAttachmentPreviewItem)
+    .filter((file) => getAttachmentPreviewKind(file) === "image")];
 }
 
 function getAttachmentPreviewKind(file: Pick<AttachmentPreviewItem, "mimeType" | "source"> | null | undefined) {
@@ -19719,6 +19777,7 @@ const activityEventLabels: Record<string, string> = {
   coverage_sla_alert: "Coverage SLA Alert",
   follow_up_ticket_created: "Follow-up Ticket Created",
   internal_note: "Internal Note",
+  closure_evidence_added: "Closure Evidence Added",
   closure_email_requested: "Closure Email Queued",
   closure_email_skipped: "Closure Email Skipped",
   documentation_attachment_added: "Documentation Attachment Added",
@@ -20016,6 +20075,8 @@ function getActivityEventSummary(item: HistoryItem) {
       return tutor ? `Coverage session confirmed with ${tutor}` : "Coverage session confirmed";
     case "internal_note":
       return "Internal note recorded";
+    case "closure_evidence_added":
+      return "Closure evidence image saved on the ticket";
     case "closure_email_requested":
       return "Closure email requested by the resolving agent";
     case "closure_email_skipped":

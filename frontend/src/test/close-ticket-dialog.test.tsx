@@ -43,11 +43,11 @@ it("attaches a selected image to the closure email and allows removing it", asyn
     onNoteChange={() => {}} isSaving={false} onConfirm={onConfirm} />);
 
   fireEvent.click(screen.getByRole("switch", { name: "Send closure email" }));
-  await screen.findByLabelText("Image attachment (optional)");
+  await screen.findByLabelText("Closure evidence image (optional)");
   expect(screen.getByText("Choose image")).toBeInTheDocument();
   expect(screen.getByRole("status")).toHaveTextContent("No image selected");
   const image = new File(["image bytes"], "steps.png", { type: "image/png" });
-  fireEvent.change(screen.getByLabelText("Image attachment (optional)"), { target: { files: [image] } });
+  fireEvent.change(screen.getByLabelText("Closure evidence image (optional)"), { target: { files: [image] } });
   expect(screen.getByText("Change image")).toBeInTheDocument();
   expect(screen.getByRole("status")).toHaveTextContent("Image selected");
   expect(screen.getByText("steps.png")).toBeInTheDocument();
@@ -60,5 +60,21 @@ it("attaches a selected image to the closure email and allows removing it", asyn
   expect(screen.getByText("Choose image")).toBeInTheDocument();
   expect(screen.getByRole("status")).toHaveTextContent("No image selected");
 
+  fetchMock.mockRestore();
+});
+
+it("saves closure evidence when email remains off", async () => {
+  const fetchMock = vi.spyOn(globalThis, "fetch");
+  const onConfirm = vi.fn(async () => true);
+  render(<CloseTicketDialog open onOpenChange={() => {}} ticketId="KBC-2" note="Resolved"
+    onNoteChange={() => {}} isSaving={false} onConfirm={onConfirm} />);
+
+  const image = new File(["image bytes"], "proof.png", { type: "image/png" });
+  fireEvent.change(screen.getByLabelText("Closure evidence image (optional)"), { target: { files: [image] } });
+  expect(screen.getByText("proof.png")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Close ticket without email" }));
+
+  await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({ send: false, subject: "", message: "", image }));
+  expect(fetchMock).not.toHaveBeenCalled();
   fetchMock.mockRestore();
 });

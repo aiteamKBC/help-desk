@@ -100,7 +100,7 @@ export function CloseTicketDialog({
 
   async function confirm() {
     if (!trimmedNote || !emailReady || imageError) return;
-    const didClose = await onConfirm({ send: sendEmail, subject: subject.trim(), message: message.trim(), ...(sendEmail && image ? { image } : {}) });
+    const didClose = await onConfirm({ send: sendEmail, subject: subject.trim(), message: message.trim(), ...(image ? { image } : {}) });
     if (didClose) onOpenChange(false);
   }
 
@@ -135,6 +135,28 @@ export function CloseTicketDialog({
             <p className="text-xs text-muted-foreground">Visible to support staff only. It is never copied into the email.</p>
           </div>
 
+          <div className="space-y-2 rounded-2xl border p-4">
+            <Label htmlFor={`close-image-${ticketId}`}>Closure evidence image (optional)</Label>
+            <div className="space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <input id={`close-image-${ticketId}`} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="peer sr-only" disabled={isSaving} aria-describedby={`close-image-help-${ticketId}`} onChange={(event) => { selectImage(event.target.files?.[0] || null); event.target.value = ""; }} />
+                <label htmlFor={`close-image-${ticketId}`} className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 peer-disabled:cursor-not-allowed peer-disabled:opacity-50">
+                  <ImagePlus className="h-4 w-4" /> {image ? "Change image" : "Choose image"}
+                </label>
+                <span role="status" aria-live="polite" className={image ? "flex items-center gap-2 text-sm font-semibold text-emerald-700" : "text-sm text-muted-foreground"}>
+                  {image ? <><CheckCircle2 className="h-4 w-4" /> Image selected</> : "No image selected"}
+                </span>
+              </div>
+              <p id={`close-image-help-${ticketId}`} className="text-xs text-muted-foreground">PNG, JPEG, WebP, or GIF. Smaller than 3 MB. Saved on the ticket for support staff. Also attached to the closure email if you send one.</p>
+              {imageError ? <p role="alert" className="text-sm text-destructive">{imageError}</p> : null}
+              {image ? <div className="flex items-center gap-3 rounded-lg border border-emerald-200 bg-background p-3">
+                {imagePreview ? <img src={imagePreview} alt="Selected closure evidence preview" className="h-16 w-16 rounded object-cover" /> : <ImagePlus className="h-8 w-8 text-muted-foreground" />}
+                <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{image.name}</p><p className="text-xs text-muted-foreground">Ready to save as closure evidence{sendEmail ? " and attach to the email" : ""}</p></div>
+                <Button type="button" variant="ghost" size="sm" onClick={() => { setImage(null); setImageError(""); }} disabled={isSaving} aria-label="Remove image">Remove</Button>
+              </div> : null}
+            </div>
+          </div>
+
           <div className="rounded-2xl border p-4">
             <div className="flex items-start justify-between gap-4">
               <div>
@@ -162,27 +184,6 @@ export function CloseTicketDialog({
                     <TabsContent value="edit" className="space-y-3 pt-2">
                       <div><Label htmlFor={`close-subject-${ticketId}`}>Subject</Label><Input id={`close-subject-${ticketId}`} className="mt-1" value={subject} maxLength={200} onChange={(event) => setSubject(event.target.value)} disabled={isSaving} /></div>
                       <div><Label htmlFor={`close-message-${ticketId}`}>Message to requester</Label><Textarea id={`close-message-${ticketId}`} className="mt-1 min-h-52 resize-y" value={message} maxLength={5000} onChange={(event) => setMessage(event.target.value)} disabled={isSaving} /></div>
-                      <div className="space-y-2">
-                        <Label htmlFor={`close-image-${ticketId}`}>Image attachment (optional)</Label>
-                        <div className="space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-4">
-                          <div className="flex flex-wrap items-center gap-3">
-                            <input id={`close-image-${ticketId}`} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="peer sr-only" disabled={isSaving} aria-describedby={`close-image-help-${ticketId}`} onChange={(event) => { selectImage(event.target.files?.[0] || null); event.target.value = ""; }} />
-                            <label htmlFor={`close-image-${ticketId}`} className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 peer-disabled:cursor-not-allowed peer-disabled:opacity-50">
-                              <ImagePlus className="h-4 w-4" /> {image ? "Change image" : "Choose image"}
-                            </label>
-                            <span role="status" aria-live="polite" className={image ? "flex items-center gap-2 text-sm font-semibold text-emerald-700" : "text-sm text-muted-foreground"}>
-                              {image ? <><CheckCircle2 className="h-4 w-4" /> Image selected</> : "No image selected"}
-                            </span>
-                          </div>
-                          <p id={`close-image-help-${ticketId}`} className="text-xs text-muted-foreground">PNG, JPEG, WebP, or GIF. Maximum 3 MB. The image will be attached to the email.</p>
-                          {imageError ? <p role="alert" className="text-sm text-destructive">{imageError}</p> : null}
-                          {image ? <div className="flex items-center gap-3 rounded-lg border border-emerald-200 bg-background p-3">
-                            {imagePreview ? <img src={imagePreview} alt="Selected attachment preview" className="h-16 w-16 rounded object-cover" /> : <ImagePlus className="h-8 w-8 text-muted-foreground" />}
-                            <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{image.name}</p><p className="text-xs text-muted-foreground">Ready to attach to the closure email</p></div>
-                            <Button type="button" variant="ghost" size="sm" onClick={() => { setImage(null); setImageError(""); }} disabled={isSaving} aria-label="Remove image">Remove</Button>
-                          </div> : null}
-                        </div>
-                      </div>
                     </TabsContent>
                     <TabsContent value="preview" className="pt-2">
                       <div className="overflow-hidden rounded-2xl border bg-slate-50">

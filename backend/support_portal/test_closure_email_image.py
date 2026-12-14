@@ -58,9 +58,57 @@ class ClosureEmailImageTests(SimpleTestCase):
 
         self.assertEqual(result, detail)
         store.assert_called_once_with("KBC-000017", image)
-        self.assertEqual(insert.call_args.kwargs["metadata_overrides"], {"source": "closure_email"})
+        self.assertEqual(insert.call_args.kwargs["metadata_overrides"], {"source": "closure_evidence", "sentWithEmail": True})
         self.assertEqual(queue.call_args.kwargs["attachments"], [inserted_image])
         self.assertEqual(queue.call_args.kwargs["closure_email"]["attachments"][0]["name"], "steps.png")
+
+    def test_closing_without_email_saves_evidence_and_queues_no_email(self):
+        ticket = {
+            "id": 17, "public_id": "KBC-000017", "learner_id": 44,
+            "category": "Technical", "technical_subcategory": "Aptem", "inquiry": "Help needed",
+            "status": "Pending", "status_reason": services.STATUS_REASON_QUICK_TICKET,
+            "priority": "Normal", "assigned_agent_id": None, "assigned_team": "Support Desk",
+            "sla_status": "On Track", "metadata": {}, "is_archived": False,
+            "created_at": datetime.now(timezone.utc), "closed_at": None,
+            "conversation_id": None, "conversation_metadata": {},
+            "learner_name": "Omar Badr", "learner_email": "omar@example.com",
+            "assigned_agent_username": None, "assigned_agent_name": None,
+        }
+        image = SimpleUploadedFile("proof.png", b"\x89PNG\r\n\x1a\nimage", content_type="image/png")
+        stored_image = {"name": "proof.png", "mimeType": "image/png", "size": image.size, "storageKey": "KBC-000017/proof.png"}
+        inserted_image = {**stored_image, "attachmentId": 56}
+        cursor = MagicMock()
+        mock_connection = MagicMock()
+        mock_connection.cursor.return_value.__enter__.return_value = cursor
+
+        with (
+            patch.object(services.transaction, "atomic", return_value=nullcontext()),
+            patch.object(services, "run_query_one", return_value=ticket),
+            patch.object(services, "apply_ticket_sla_policy"),
+            patch.object(services, "require_actor_can_access_admin_ticket"),
+            patch.object(services, "resolve_next_sla_state", return_value=("On Track", False, None)),
+            patch.object(services, "connection", mock_connection),
+            patch.object(services, "insert_history_event") as history,
+            patch.object(services, "get_latest_ticket_escalation_notification", return_value=None),
+            patch.object(services, "fetch_admin_ticket_detail", return_value={"ticket": {"id": "KBC-000017", "status": "Closed"}}),
+            patch.object(services, "store_uploaded_ticket_attachment", return_value=stored_image) as store,
+            patch.object(services, "insert_ticket_attachment_rows", return_value=[inserted_image]) as insert,
+            patch.object(services, "queue_submitted_for_learner_notification") as submitted_queue,
+            patch.object(services, "queue_quick_ticket_closed_notification") as quick_queue,
+        ):
+            result = services.update_admin_ticket(
+                "KBC-000017",
+                {"status": "Closed", "note": "Resolved", "closureNotification": {"send": False}},
+                closure_images=[image],
+            )
+
+        self.assertEqual(result["ticket"]["status"], "Closed")
+        store.assert_called_once_with("KBC-000017", image)
+        self.assertEqual(insert.call_args.kwargs["metadata_overrides"], {"source": "closure_evidence", "sentWithEmail": False})
+        self.assertTrue(any(call.args[1] == "closure_evidence_added" for call in history.call_args_list))
+        self.assertTrue(any("evidence_count = COALESCE(evidence_count, 0) + %s" in call.args[0] and 1 in call.args[1] for call in cursor.execute.call_args_list))
+        submitted_queue.assert_not_called()
+        quick_queue.assert_not_called()
 
     def test_multipart_ticket_update_keeps_image_separate_from_documentation(self):
         image = SimpleUploadedFile("steps.png", b"\x89PNG\r\n\x1a\nimage", content_type="image/png")
@@ -74,6 +122,20 @@ class ClosureEmailImageTests(SimpleTestCase):
         self.assertEqual(payload["closureNotification"]["message"], "Fixed")
         self.assertEqual(documentation_files, [])
         self.assertEqual(closure_images[0].name, "steps.png")
+
+    def test_internal_closure_evidence_is_not_reused_in_submission_notifications(self):
+        rows = [
+            {"id": 1, "file_name": "request.png", "mime_type": "image/png", "file_size": 10,
+             "storage_url": "request.png", "metadata": {}},
+            {"id": 2, "file_name": "proof.png", "mime_type": "image/png", "file_size": 10,
+             "storage_url": "proof.png", "metadata": {"source": "closure_evidence"}},
+            {"id": 3, "file_name": "old-proof.png", "mime_type": "image/png", "file_size": 10,
+             "storage_url": "old-proof.png", "metadata": {"source": "closure_email"}},
+        ]
+        with patch.object(services, "run_query", return_value=rows):
+            files = services.list_ticket_evidence_webhook_files(17)
+
+        self.assertEqual([file["name"] for file in files], ["request.png"])
 
     def test_image_validation_checks_file_contents_and_size(self):
         valid = SimpleUploadedFile("steps.png", b"\x89PNG\r\n\x1a\nimage", content_type="image/png")

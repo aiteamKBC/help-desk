@@ -5380,7 +5380,7 @@ def list_ticket_evidence_webhook_files(ticket_id: Any) -> list[dict[str, Any]]:
 
     rows = run_query(
         """
-        SELECT id, file_name, mime_type, file_size, storage_url, created_at
+        SELECT id, file_name, mime_type, file_size, storage_url, metadata, created_at
         FROM ticket_attachments
         WHERE ticket_id = %s
         ORDER BY created_at ASC, id ASC
@@ -5398,6 +5398,8 @@ def list_ticket_evidence_webhook_files(ticket_id: Any) -> list[dict[str, Any]]:
         }
         for row in rows
         if sanitize_text(row.get("storage_url"))
+        and sanitize_text(normalize_json_object(row.get("metadata")).get("source")).lower()
+        not in {"closure_evidence", "closure_email"}
     ]
 
 
@@ -21206,10 +21208,10 @@ def update_admin_ticket(
     if len(closure_email_message) > 5000:
         raise ApiError(400, "The closure email message is too long.")
     if closure_image_files:
-        if not send_closure_email or requested_status != "Closed":
-            raise ApiError(400, "An image can only be attached to a closure email.")
+        if requested_status != "Closed":
+            raise ApiError(400, "Closure evidence can only be added while closing a ticket.")
         if len(closure_image_files) != 1:
-            raise ApiError(400, "Attach one image to the closure email.")
+            raise ApiError(400, "Attach one closure evidence image.")
         validate_closure_email_image(closure_image_files[0])
 
     if uploaded_documentation_files and requested_documentation is None:
@@ -21620,6 +21622,7 @@ def update_admin_ticket(
                   assigned_agent_id = %s,
                   assigned_team = %s,
                   sla_status = %s,
+                  evidence_count = COALESCE(evidence_count, 0) + %s,
                   metadata = %s::jsonb,
                   ticket_type = %s,
                   workflow_stage = %s,
@@ -21642,6 +21645,7 @@ def update_admin_ticket(
                     next_assigned_agent_id,
                     next_assigned_team,
                     next_sla_status,
+                    len(closure_image_files),
                     json.dumps(updated_ticket_metadata),
                     *get_ticket_state_column_params(ticket_state_columns),
                     next_status,
@@ -21814,14 +21818,24 @@ def update_admin_ticket(
         )
         if closure_image_files:
             stored_image = store_uploaded_ticket_attachment(ticket["public_id"], closure_image_files[0])
-            closure_email_attachments = insert_ticket_attachment_rows(
+            closure_evidence_attachments = insert_ticket_attachment_rows(
                 int(ticket["id"]), ticket["public_id"], [stored_image],
-                metadata_overrides={"source": "closure_email"},
+                metadata_overrides={"source": "closure_evidence", "sentWithEmail": send_closure_email},
             )
-            closure_email["attachments"] = [
-                {"name": item["name"], "mimeType": item["mimeType"], "size": item["size"]}
-                for item in closure_email_attachments
-            ]
+            if send_closure_email:
+                closure_email_attachments = closure_evidence_attachments
+                closure_email["attachments"] = [
+                    {"name": item["name"], "mimeType": item["mimeType"], "size": item["size"]}
+                    for item in closure_email_attachments
+                ]
+            insert_history_event(
+                ticket["id"], "closure_evidence_added", actor,
+                {
+                    "attachmentId": closure_evidence_attachments[0].get("attachmentId"),
+                    "name": closure_evidence_attachments[0]["name"],
+                    "sentWithEmail": send_closure_email,
+                },
+            )
         if sanitize_text(ticket.get("status")) != "Closed" and next_status == "Closed":
             insert_history_event(
                 ticket["id"],
