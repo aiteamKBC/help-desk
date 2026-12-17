@@ -608,7 +608,7 @@ describe("AgentDashboard runtime", () => {
 
   it("uploads closure evidence without requesting an email", async () => {
     const initialDetail = buildRuntimeTicketDetail("KBC-000001");
-    let detail = { ...initialDetail, ticket: { ...initialDetail.ticket, hasResolutionReply: false } };
+    let detail = { ...initialDetail, ticket: { ...initialDetail.ticket, hasResolutionEvidence: false } };
     let submitted: FormData | null = null;
     let draftRequested = false;
     const originalFetch = globalThis.fetch;
@@ -617,7 +617,7 @@ describe("AgentDashboard runtime", () => {
       if (url.endsWith("/closure-email-draft")) draftRequested = true;
       if (url === "/api/admin/tickets/KBC-000001" && init?.method === "POST") {
         submitted = init.body as FormData;
-        detail = { ...detail, ticket: { ...detail.ticket, status: "Closed", evidenceCount: 2, hasResolutionReply: true } };
+        detail = { ...detail, ticket: { ...detail.ticket, status: "Closed", evidenceCount: 2, hasResolutionEvidence: true } };
         return new Response(JSON.stringify(detail), { status: 200 });
       }
       if (url.startsWith("/api/admin/tickets") && !url.includes("/metrics")) {
@@ -642,7 +642,34 @@ describe("AgentDashboard runtime", () => {
     expect(JSON.parse(String(submitted!.get("closureNotification")))).toEqual({ send: false, subject: "", message: "" });
     expect(submitted!.get("note")).toBe("Resolved with proof");
     expect(draftRequested).toBe(false);
-    expect(await screen.findByRole("button", { name: "View resolution reply for KBC-000001" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "View evidence for KBC-000001" })).toBeVisible();
+  });
+
+  it("identifies the evidence and email recorded for each closed ticket", async () => {
+    const cases = [
+      { id: "KBC-000101", hasResolutionEvidence: false, hasResolutionEmail: false, label: "closure details" },
+      { id: "KBC-000102", hasResolutionEvidence: true, hasResolutionEmail: false, label: "evidence" },
+      { id: "KBC-000103", hasResolutionEvidence: false, hasResolutionEmail: true, label: "email reply" },
+      { id: "KBC-000104", hasResolutionEvidence: true, hasResolutionEmail: true, label: "evidence + email" },
+    ];
+    const tickets = cases.map(({ label: _label, ...fields }) => ({
+      ...buildRuntimeTicketDetail("KBC-000001").ticket,
+      ...fields,
+      status: "Closed",
+    }));
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("/api/admin/tickets") && !url.includes("/metrics")) {
+        return new Response(JSON.stringify({ tickets }), { status: 200 });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    render(<MemoryRouter initialEntries={["/admin"]}><AgentDashboard /></MemoryRouter>);
+    for (const { id, label } of cases) {
+      expect(await screen.findByRole("button", { name: `View ${label} for ${id}` })).toBeVisible();
+    }
   });
 
   it.each([

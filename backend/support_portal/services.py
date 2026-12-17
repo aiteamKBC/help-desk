@@ -10990,6 +10990,8 @@ def serialize_ticket_summary(row: dict[str, Any]) -> dict[str, Any]:
     if not chat_state:
         chat_state = "closed" if sanitize_text(row.get("status")) == "Closed" else "open"
     chat_duration_minutes = int(row.get("chat_duration_minutes") or 0)
+    has_resolution_evidence = normalize_bool(row.get("has_resolution_evidence"))
+    has_resolution_email = normalize_bool(row.get("has_resolution_email"))
 
     return {
         "id": row["public_id"],
@@ -11028,7 +11030,9 @@ def serialize_ticket_summary(row: dict[str, Any]) -> dict[str, Any]:
             or ticket_metadata.get("queue_assigned_at")
         ) if row.get("assigned_agent_id") else None,
         "resolvedBy": normalize_json_object(ticket_metadata.get("resolved_by")) if row.get("status") == "Closed" else {},
-        "hasResolutionReply": normalize_bool(row.get("has_resolution_reply")),
+        "hasResolutionEvidence": has_resolution_evidence,
+        "hasResolutionEmail": has_resolution_email,
+        "hasResolutionReply": has_resolution_evidence or has_resolution_email,
         "assignedTeam": row.get("assigned_team") or "Unassigned",
         "chatId": build_public_chat_id(row.get("public_id"), row.get("conversation_id"), conversation_metadata),
         "chatIsActive": is_active_conversation(conversation_metadata)
@@ -16734,27 +16738,25 @@ def get_admin_ticket_sql_select_clause() -> str:
           t.can_show_conversation,
           t.can_receive_chat,
           t.resolution_reason,
-          CASE WHEN t.status = 'Closed' THEN (
-            EXISTS (
-              SELECT 1
-              FROM ticket_attachments attachment
-              WHERE attachment.ticket_id = t.id
-                AND attachment.metadata->>'source' IN ('closure_evidence', 'closure_email')
-            )
-            OR EXISTS (
-              SELECT 1
-              FROM ticket_history reply
-              WHERE reply.ticket_id = t.id
-                AND reply.event_type = 'closure_email_requested'
-                AND reply.id > (
-                  SELECT MAX(closing.id)
-                  FROM ticket_history closing
-                  WHERE closing.ticket_id = t.id
-                    AND closing.event_type = 'status_changed'
-                    AND closing.payload->>'to' = 'Closed'
-                )
-            )
-          ) ELSE FALSE END AS has_resolution_reply,
+          CASE WHEN t.status = 'Closed' THEN EXISTS (
+            SELECT 1
+            FROM ticket_attachments attachment
+            WHERE attachment.ticket_id = t.id
+              AND attachment.metadata->>'source' IN ('closure_evidence', 'closure_email')
+          ) ELSE FALSE END AS has_resolution_evidence,
+          CASE WHEN t.status = 'Closed' THEN EXISTS (
+            SELECT 1
+            FROM ticket_history reply
+            WHERE reply.ticket_id = t.id
+              AND reply.event_type = 'closure_email_requested'
+              AND reply.id > (
+                SELECT MAX(closing.id)
+                FROM ticket_history closing
+                WHERE closing.ticket_id = t.id
+                  AND closing.event_type = 'status_changed'
+                  AND closing.payload->>'to' = 'Closed'
+              )
+          ) ELSE FALSE END AS has_resolution_email,
           t.sla_status,
           t.metadata,
           t.evidence_count,

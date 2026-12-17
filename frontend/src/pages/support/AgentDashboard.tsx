@@ -22,6 +22,7 @@ import {
   Hash,
   Headphones,
   GripHorizontal,
+  Image as ImageIcon,
   ImagePlus,
   LayoutDashboard,
   LoaderCircle,
@@ -320,7 +321,8 @@ interface TicketSummary {
   inquiryPreview: string;
   status: "Open" | "Pending" | "Closed";
   statusReason: string;
-  hasResolutionReply?: boolean;
+  hasResolutionEvidence?: boolean;
+  hasResolutionEmail?: boolean;
   ticketState?: TicketState;
   isQuickTicket?: boolean;
   hasBooking?: boolean;
@@ -18418,21 +18420,27 @@ function filterDashboardTicketsByAssignee(
 }
 
 function TicketResolutionButton({ ticket, onOpen }: { ticket: TicketSummary; onOpen: () => void }) {
-  const label = ticket.hasResolutionReply ? "Resolution reply" : "Closure details";
+  const { hasResolutionEvidence, hasResolutionEmail } = ticket;
+  const hasContent = hasResolutionEvidence || hasResolutionEmail;
+  const Icon = hasResolutionEvidence ? ImageIcon : hasResolutionEmail ? Mail : FileText;
+  let label = "Closure details";
+  if (hasResolutionEvidence) label = hasResolutionEmail ? "Evidence + email" : "Evidence";
+  else if (hasResolutionEmail) label = "Email reply";
+
   return (
     <Button
       type="button"
       size="sm"
       variant="outline"
       className={cn(
-        "h-8 gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold",
-        ticket.hasResolutionReply ? "border-primary/30 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary" : "text-muted-foreground",
+        "h-auto min-h-8 max-w-full gap-1.5 whitespace-normal rounded-lg px-2.5 py-1 text-left text-[11px] font-semibold",
+        hasContent ? "border-primary/30 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary" : "text-muted-foreground",
       )}
       aria-label={`View ${label.toLowerCase()} for ${ticket.id}`}
       onClick={(event) => { event.stopPropagation(); onOpen(); }}
       onKeyDown={(event) => event.stopPropagation()}
     >
-      <MessageSquareText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
       {label}
     </Button>
   );
