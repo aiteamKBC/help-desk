@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type DragEvent } from "react";
-import { CheckCircle2, ImagePlus, LoaderCircle, Mail, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { LoaderCircle, Mail, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -7,19 +7,13 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { closureImageAccept, validateClosureEvidenceImages } from "@/lib/closureEvidence";
+import { ClosureEvidencePicker } from "@/components/support/ClosureEvidencePicker";
 
 export interface ClosureNotificationInput {
   send: boolean;
   subject: string;
   message: string;
   images?: File[];
-}
-
-interface SelectedClosureImage {
-  id: number;
-  file: File;
-  preview: string;
 }
 
 interface ClosureEmailDraft {
@@ -55,22 +49,8 @@ export function CloseTicketForm({
   const [message, setMessage] = useState("");
   const [isLoadingDraft, setIsLoadingDraft] = useState(false);
   const [draftError, setDraftError] = useState("");
-  const [images, setImages] = useState<SelectedClosureImage[]>([]);
-  const [previewImageId, setPreviewImageId] = useState<number | null>(null);
-  const [isDraggingImage, setIsDraggingImage] = useState(false);
-  const [imageError, setImageError] = useState("");
-  const nextImageId = useRef(0);
-  const previewReaders = useRef(new Map<number, FileReader>());
+  const [images, setImages] = useState<File[]>([]);
   const trimmedNote = note.trim();
-  const selectedPreview = images.find((image) => image.id === previewImageId);
-
-  useEffect(() => {
-    const readers = previewReaders.current;
-    return () => {
-      readers.forEach((reader) => { if (reader.readyState === FileReader.LOADING) reader.abort(); });
-      readers.clear();
-    };
-  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -79,12 +59,7 @@ export function CloseTicketForm({
     setSubject("");
     setMessage("");
     setDraftError("");
-    previewReaders.current.forEach((reader) => { if (reader.readyState === FileReader.LOADING) reader.abort(); });
-    previewReaders.current.clear();
     setImages([]);
-    setPreviewImageId(null);
-    setIsDraggingImage(false);
-    setImageError("");
   }, [open, ticketId]);
 
   useEffect(() => {
@@ -111,47 +86,8 @@ export function CloseTicketForm({
 
   async function confirm() {
     if (!trimmedNote || !emailReady) return;
-    const didClose = await onConfirm({ send: sendEmail, subject: subject.trim(), message: message.trim(), ...(images.length ? { images: images.map((image) => image.file) } : {}) });
+    const didClose = await onConfirm({ send: sendEmail, subject: subject.trim(), message: message.trim(), ...(images.length ? { images } : {}) });
     if (didClose) onClose();
-  }
-
-  function addImages(files: File[]) {
-    if (!files.length || isSaving) return;
-    const error = validateClosureEvidenceImages([...images.map((image) => image.file), ...files]);
-    if (error) {
-      setImageError(error);
-      return;
-    }
-
-    const added = files.map((file) => ({ id: ++nextImageId.current, file, preview: "" }));
-    setImages((current) => [...current, ...added]);
-    setImageError("");
-    added.forEach((image) => {
-      const reader = new FileReader();
-      previewReaders.current.set(image.id, reader);
-      reader.onload = () => {
-        const preview = typeof reader.result === "string" ? reader.result : "";
-        setImages((current) => current.map((item) => item.id === image.id ? { ...item, preview } : item));
-        previewReaders.current.delete(image.id);
-      };
-      reader.onerror = () => previewReaders.current.delete(image.id);
-      reader.readAsDataURL(image.file);
-    });
-  }
-
-  function removeImage(id: number) {
-    const reader = previewReaders.current.get(id);
-    if (reader?.readyState === FileReader.LOADING) reader.abort();
-    previewReaders.current.delete(id);
-    setImages((current) => current.filter((image) => image.id !== id));
-    if (previewImageId === id) setPreviewImageId(null);
-    setImageError("");
-  }
-
-  function dropImages(event: DragEvent<HTMLDivElement>) {
-    event.preventDefault();
-    setIsDraggingImage(false);
-    addImages(Array.from(event.dataTransfer.files));
   }
 
   return (
@@ -169,61 +105,14 @@ export function CloseTicketForm({
             <p className="text-xs text-muted-foreground">Visible to support staff only. It is never copied into the email.</p>
           </div>
 
-          <div className="space-y-2 rounded-2xl border p-4">
-            <Label htmlFor={`close-image-${ticketId}`}>Closure evidence images (optional)</Label>
-            <div
-              role="group"
-              aria-label="Closure image drop zone"
-              onDragEnter={(event) => { event.preventDefault(); setIsDraggingImage(true); }}
-              onDragOver={(event) => { event.preventDefault(); setIsDraggingImage(true); }}
-              onDragLeave={(event) => {
-                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setIsDraggingImage(false);
-              }}
-              onDrop={dropImages}
-              className={`space-y-3 rounded-xl border-2 border-dashed p-4 transition-colors ${isDraggingImage ? "border-primary bg-primary/10" : "border-primary/30 bg-primary/5"}`}
-            >
-              <div className="flex flex-wrap items-center gap-3">
-                <input id={`close-image-${ticketId}`} type="file" accept={closureImageAccept} multiple className="peer sr-only" disabled={isSaving} aria-describedby={`close-image-help-${ticketId}`} onChange={(event) => { addImages(Array.from(event.target.files || [])); event.target.value = ""; }} />
-                <label htmlFor={`close-image-${ticketId}`} className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 peer-disabled:cursor-not-allowed peer-disabled:opacity-50">
-                  <ImagePlus className="h-4 w-4" /> Choose images
-                </label>
-                <span role="status" aria-live="polite" className={images.length ? "flex items-center gap-2 text-sm font-semibold text-emerald-700" : "text-sm text-muted-foreground"}>
-                  {images.length ? <><CheckCircle2 className="h-4 w-4" /> {images.length} {images.length === 1 ? "image" : "images"} selected</> : "Drop images here or choose files"}
-                </span>
-              </div>
-              <p id={`close-image-help-${ticketId}`} className="text-xs text-muted-foreground">Up to 5 PNG, JPEG, WebP, or GIF images. Each under 3 MB; 10 MB total. Saved on the ticket and attached to the email if you send one.</p>
-              {imageError ? <p role="alert" className="text-sm text-destructive">{imageError}</p> : null}
+          {open ? (
+            <div className="rounded-2xl border p-4">
+              <ClosureEvidencePicker key={ticketId} files={images} onChange={setImages}
+                label="Closure evidence images (optional)" disabled={isSaving}>
+                <p className="text-xs text-muted-foreground">Selected images are saved on the ticket and included if you send a closure email.</p>
+              </ClosureEvidencePicker>
             </div>
-            {images.length ? (
-              <div className="space-y-3">
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {images.map((image) => (
-                    <div key={image.id} className="flex min-w-0 items-center gap-2 rounded-xl border bg-background p-2">
-                      <button type="button" onClick={() => setPreviewImageId(image.id)} disabled={!image.preview || isSaving}
-                        aria-label={`Preview ${image.file.name}`} className="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-secondary/40 disabled:cursor-wait">
-                        {image.preview ? <img src={image.preview} alt="" className="h-full w-full object-cover" /> : <ImagePlus className="m-auto h-6 w-6 text-muted-foreground" />}
-                      </button>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-semibold" title={image.file.name}>{image.file.name}</div>
-                        <div className="text-[11px] text-muted-foreground">{image.file.size >= 1024 * 1024 ? `${(image.file.size / (1024 * 1024)).toFixed(1)} MB` : `${Math.ceil(image.file.size / 1024)} KB`}</div>
-                      </div>
-                      <Button type="button" variant="ghost" size="sm" onClick={() => removeImage(image.id)} disabled={isSaving}
-                        aria-label={`Remove ${image.file.name}`} className="shrink-0 px-2">Remove</Button>
-                    </div>
-                  ))}
-                </div>
-                {selectedPreview?.preview ? (
-                  <div className="rounded-xl border bg-secondary/20 p-3">
-                    <div className="mb-2 flex items-center justify-between gap-3">
-                      <span className="min-w-0 truncate text-sm font-semibold" title={selectedPreview.file.name}>{selectedPreview.file.name}</span>
-                      <Button type="button" variant="ghost" size="sm" onClick={() => setPreviewImageId(null)} aria-label="Close image preview">Close preview</Button>
-                    </div>
-                    <img src={selectedPreview.preview} alt={`Preview of ${selectedPreview.file.name}`} className="max-h-72 w-full rounded-lg object-contain" />
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
+          ) : null}
 
           <div className="rounded-2xl border p-4">
             <div className="flex items-start justify-between gap-4">
@@ -256,7 +145,7 @@ export function CloseTicketForm({
                     <TabsContent value="preview" className="pt-2">
                       <div className="overflow-hidden rounded-2xl border bg-slate-50">
                         <div className="border-b bg-emerald-50 px-5 py-4"><div className="text-xs font-bold uppercase tracking-wide text-emerald-700">Resolved</div><div className="mt-1 text-xl font-bold">Ticket closed</div></div>
-                        <div className="space-y-3 bg-white p-5"><div className="text-sm"><span className="font-semibold">Subject:</span> {subject}</div><div className="whitespace-pre-wrap text-sm leading-6 text-slate-700">{message}</div>{images.length ? <div className="text-sm"><span className="font-semibold">Attachments:</span> {images.map((image) => image.file.name).join(", ")}</div> : null}<div className="rounded-xl border bg-slate-50 p-3 text-xs text-muted-foreground">Ticket details and the Kent Business College footer are added automatically.</div></div>
+                        <div className="space-y-3 bg-white p-5"><div className="text-sm"><span className="font-semibold">Subject:</span> {subject}</div><div className="whitespace-pre-wrap text-sm leading-6 text-slate-700">{message}</div>{images.length ? <div className="text-sm"><span className="font-semibold">Attachments:</span> {images.map((image) => image.name).join(", ")}</div> : null}<div className="rounded-xl border bg-slate-50 p-3 text-xs text-muted-foreground">Ticket details and the Kent Business College footer are added automatically.</div></div>
                       </div>
                     </TabsContent>
                   </Tabs>

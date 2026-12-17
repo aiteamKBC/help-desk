@@ -556,7 +556,7 @@ describe("AgentDashboard runtime", () => {
     }]));
     await waitFor(() => expect(screen.getByRole("button", { name: "Change status for KBC-000001" })).toHaveTextContent("Closed"));
     expect(screen.queryByRole("heading", { name: "Ticket KBC-000001" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "View resolution for KBC-000001" }));
+    fireEvent.click(screen.getByRole("button", { name: "View closure details for KBC-000001" }));
     expect(await screen.findByText("Issue resolved")).toBeInTheDocument();
     expect(screen.getByText("No closure email requested")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Ticket KBC-000001" })).not.toBeInTheDocument();

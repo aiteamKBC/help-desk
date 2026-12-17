@@ -2,10 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { ImagePlus, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { closureImageAccept, validateClosureEvidenceImages } from "@/lib/closureEvidence";
+import { ClosureEvidencePicker } from "@/components/support/ClosureEvidencePicker";
 
 interface ClosureHistoryItem {
   id: number;
@@ -149,13 +148,43 @@ export function TicketClosureDetailsDialog({ ticketId, onClose, loadTicket, onVi
               </section>
             ) : null}
             <section className="rounded-xl border bg-secondary/25 p-4">
-              <h3 className="text-base font-semibold">Resolution evidence{closureEvidence.length ? ` (${closureEvidence.length})` : ""}</h3>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h3 className="text-base font-semibold">Resolution evidence{closureEvidence.length ? ` (${closureEvidence.length})` : ""}</h3>
+                {onAddEvidence && !detail?.ticket.isArchived && !addingEvidence ? (
+                  <Button type="button" size="sm" className="gap-2" onClick={() => setAddingEvidence(true)}>
+                    <ImagePlus className="size-4" aria-hidden="true" /> Add evidence
+                  </Button>
+                ) : null}
+              </div>
+              {addingEvidence ? (
+                <form className="mt-4 space-y-3 rounded-xl border bg-background p-4" onSubmit={(event) => {
+                  event.preventDefault();
+                  void saveEvidence();
+                }}>
+                  <ClosureEvidencePicker files={images} onChange={setImages} label="Evidence images" disabled={saving} focusOnMount>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="closed-ticket-evidence-note">Evidence note (optional)</Label>
+                      <Textarea id="closed-ticket-evidence-note" value={note} maxLength={5000} disabled={saving}
+                        onChange={(event) => setNote(event.target.value)} placeholder="What was fixed or verified in these screenshots?" />
+                      <p className="text-xs text-muted-foreground">Visible to support staff.</p>
+                    </div>
+                  </ClosureEvidencePicker>
+                  {saveError ? <p role="alert" className="text-destructive">{saveError}</p> : null}
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <Button type="button" size="sm" variant="outline" disabled={saving} onClick={resetEvidenceForm}>Cancel</Button>
+                    <Button type="submit" size="sm" disabled={saving || !images.length}>{saving ? "Saving evidence…" : "Save evidence"}</Button>
+                  </div>
+                </form>
+              ) : null}
               {closureEvidence.length ? (
                 <div className="mt-3 space-y-3">
                   {closureEvidence.map((attachment) => (
                     <div key={attachment.id} className="space-y-2 rounded-lg border bg-background p-3">
                       {textValue(attachment.metadata?.note) ? (
-                        <p className="whitespace-pre-wrap break-words leading-6">{textValue(attachment.metadata.note)}</p>
+                        <div className="rounded-md bg-muted/60 px-3 py-2">
+                          <p className="text-xs font-medium text-muted-foreground">Evidence note</p>
+                          <p className="whitespace-pre-wrap break-words leading-6">{textValue(attachment.metadata.note)}</p>
+                        </div>
                       ) : null}
                       {(attachment.mimeType || "").startsWith("image/") && attachment.storageUrl ? (
                         <div className="flex min-h-36 items-center justify-center overflow-hidden rounded-lg border bg-secondary/20">
@@ -169,44 +198,7 @@ export function TicketClosureDetailsDialog({ ticketId, onClose, loadTicket, onVi
                     </div>
                   ))}
                 </div>
-              ) : <div className="mt-1 text-muted-foreground">No closure evidence attached.</div>}
-              {onAddEvidence && !detail?.ticket.isArchived && (
-                addingEvidence ? (
-                  <form className="mt-4 space-y-3 border-t pt-4" onSubmit={(event) => {
-                    event.preventDefault();
-                    void saveEvidence();
-                  }}>
-                    <div className="space-y-1">
-                      <Label htmlFor="closed-ticket-evidence-images">Evidence images</Label>
-                      <Input id="closed-ticket-evidence-images" type="file" accept={closureImageAccept} multiple disabled={saving}
-                        aria-describedby="closed-ticket-evidence-help" onChange={(event) => {
-                          const files = Array.from(event.target.files || []);
-                          const validationError = validateClosureEvidenceImages(files);
-                          setSaveError(validationError);
-                          setImages(validationError ? [] : files);
-                          if (validationError) event.target.value = "";
-                        }} />
-                      <p id="closed-ticket-evidence-help" className="text-xs text-muted-foreground">
-                        Up to 5 PNG, JPEG, WebP, or GIF images per upload. Each under 3 MB, 10 MB total.
-                      </p>
-                    </div>
-                    <div className="space-y-1">
-                      <Label htmlFor="closed-ticket-evidence-note">Internal evidence note (optional)</Label>
-                      <Textarea id="closed-ticket-evidence-note" value={note} maxLength={5000} disabled={saving}
-                        onChange={(event) => setNote(event.target.value)} placeholder="Describe what was fixed or verified." />
-                    </div>
-                    {saveError ? <p role="alert" className="text-destructive">{saveError}</p> : null}
-                    <div className="flex flex-wrap gap-2">
-                      <Button type="submit" size="sm" disabled={saving || !images.length}>{saving ? "Saving evidence…" : "Save evidence"}</Button>
-                      <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={resetEvidenceForm}>Cancel</Button>
-                    </div>
-                  </form>
-                ) : (
-                  <Button type="button" size="sm" variant="outline" className="mt-3 gap-2" onClick={() => setAddingEvidence(true)}>
-                    <ImagePlus className="h-4 w-4" /> Add closure evidence
-                  </Button>
-                )
-              )}
+              ) : !addingEvidence ? <p className="mt-2 text-muted-foreground">No evidence attached.</p> : null}
             </section>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="rounded-xl border bg-secondary/25 p-3"><div className="text-xs text-muted-foreground">Closed by</div><div className="mt-1 font-medium">{closure.closedBy}</div></div>

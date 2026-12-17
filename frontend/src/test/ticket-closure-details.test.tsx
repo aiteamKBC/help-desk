@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { TicketClosureDetailsDialog } from "@/components/support/TicketClosureDetailsDialog";
 
 const detail = {
@@ -88,7 +88,7 @@ it("shows an image attached to a closure email in the same quick view", async ()
   expect(screen.getByRole("link", { name: "Open full size" })).toHaveAttribute("href", "/emailed-proof.png");
 });
 
-it("adds evidence and a note to an already closed ticket without leaving details", async () => {
+it("pastes a screenshot and saves it with an evidence note on an already closed ticket", async () => {
   const onAddEvidence = vi.fn(async () => ({
     ...detail,
     attachments: [{
@@ -99,16 +99,26 @@ it("adds evidence and a note to an already closed ticket without leaving details
   render(<TicketClosureDetailsDialog ticketId="KBC-TEST" onClose={vi.fn()} loadTicket={async () => detail}
     onViewActivity={vi.fn()} onAddEvidence={onAddEvidence} />);
 
-  fireEvent.click(await screen.findByRole("button", { name: "Add closure evidence" }));
-  const image = new File(["image"], "new-proof.png", { type: "image/png" });
-  fireEvent.change(screen.getByLabelText("Evidence images"), { target: { files: [image] } });
-  fireEvent.change(screen.getByLabelText("Internal evidence note (optional)"), { target: { value: "Verified the fix." } });
+  fireEvent.click(await screen.findByRole("button", { name: "Add evidence" }));
+  const dropZone = screen.getByRole("group", { name: "Closure image drop zone" });
+  expect(dropZone).toHaveFocus();
+  expect(screen.getByRole("button", { name: "Upload images" })).toBeVisible();
+  const image = new File(["image"], "", { type: "image/png" });
+  fireEvent.paste(dropZone, { clipboardData: { files: [image] } });
+  expect(screen.getByRole("status")).toHaveTextContent("1 image selected");
+  const thumbnail = screen.getByRole("button", { name: "Preview Screenshot-1.png" });
+  await waitFor(() => expect(thumbnail).toBeEnabled());
+  fireEvent.click(thumbnail);
+  expect(screen.getByAltText("Preview of Screenshot-1.png")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Evidence note (optional)"), { target: { value: "Verified the fix." } });
   fireEvent.click(screen.getByRole("button", { name: "Save evidence" }));
 
   expect(await screen.findByRole("img", { name: "new-proof.png" })).toBeInTheDocument();
   expect(screen.getByText("Verified the fix.")).toBeInTheDocument();
   expect(screen.getByText("Fixed the login problem")).toBeInTheDocument();
   expect(screen.getByText("Closure email queued")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Add closure evidence" })).toBeInTheDocument();
-  expect(onAddEvidence).toHaveBeenCalledWith("KBC-TEST", [image], "Verified the fix.");
+  expect(screen.getByRole("button", { name: "Add evidence" })).toBeInTheDocument();
+  expect(onAddEvidence).toHaveBeenCalledWith("KBC-TEST", [
+    expect.objectContaining({ name: "Screenshot-1.png", size: image.size, type: "image/png" }),
+  ], "Verified the fix.");
 });

@@ -18418,7 +18418,7 @@ function filterDashboardTicketsByAssignee(
 }
 
 function TicketResolutionButton({ ticket, onOpen }: { ticket: TicketSummary; onOpen: () => void }) {
-  const label = ticket.hasResolutionReply ? "Resolution reply" : "Resolution";
+  const label = ticket.hasResolutionReply ? "Resolution reply" : "Closure details";
   return (
     <Button
       type="button"

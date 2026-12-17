@@ -18,7 +18,8 @@ it("shows closure note, evidence and email choice together with one confirmation
   fireEvent.click(screen.getByRole("button", { name: /^Closed$/ }));
   expect(screen.queryByRole("button", { name: "Confirm change" })).not.toBeInTheDocument();
   expect(screen.getByRole("switch", { name: "Send closure email" })).not.toBeChecked();
-  expect(screen.getByLabelText("Closure evidence image (optional)")).toBeInTheDocument();
+  expect(screen.getByLabelText("Closure evidence images (optional)")).toHaveAttribute("multiple");
+  expect(screen.getByRole("button", { name: "Upload images" })).toBeVisible();
   const note = screen.getByRole("textbox", { name: "Internal note *" });
   expect(screen.getByRole("button", { name: "Close ticket without email" })).toBeDisabled();
   fireEvent.change(note, { target: { value: "  Resolved with the requester  " } });
@@ -42,6 +43,38 @@ it("cancels without sending an update", () => {
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(onConfirm).not.toHaveBeenCalled();
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+});
+
+it("adds screenshots pasted from the status button or note field when closing a ticket", async () => {
+  const { onConfirm } = setup();
+  fireEvent.click(screen.getByRole("button", { name: "Change status for KBC-TEST" }));
+  const closedButton = screen.getByRole("button", { name: /^Closed$/ });
+  closedButton.focus();
+  fireEvent.click(closedButton);
+
+  const screenshot = new File(["image"], "", { type: "image/png" });
+  fireEvent.paste(closedButton, { clipboardData: { files: [screenshot] } });
+  expect(screen.getByRole("status")).toHaveTextContent("1 image selected");
+
+  const note = screen.getByRole("textbox", { name: "Internal note *" });
+  expect(fireEvent.paste(note, { clipboardData: { files: [], getData: () => "Resolution note" } })).toBe(true);
+  fireEvent.change(note, { target: { value: "Resolution note" } });
+  fireEvent.paste(note, { clipboardData: { files: [screenshot] } });
+  const dropped = new File(["image"], "verification.png", { type: "image/png" });
+  fireEvent.drop(screen.getByRole("group", { name: "Closure image drop zone" }), { dataTransfer: { files: [dropped] } });
+  expect(screen.getByRole("status")).toHaveTextContent("3 images selected");
+  fireEvent.click(screen.getByRole("button", { name: "Close ticket without email" }));
+
+  await waitFor(() => expect(onConfirm).toHaveBeenCalledWith("Closed", "Resolution note", {
+    send: false,
+    subject: "",
+    message: "",
+    images: [
+      expect.objectContaining({ name: "Screenshot-1.png", type: "image/png" }),
+      expect.objectContaining({ name: "Screenshot-2.png", type: "image/png" }),
+      dropped,
+    ],
+  }));
 });
 
 it("does not submit an already closed ticket again and still allows reopening", async () => {
