@@ -55,6 +55,7 @@ from .services import (
     list_admin_notifications,
     get_admin_ticket_detail_response,
     get_admin_ticket_closure_email_draft,
+    add_closed_ticket_evidence,
     get_coverage_options_response,
     get_open_assigned_live_chat_agent_ids,
     heartbeat_agent_session,
@@ -864,6 +865,17 @@ def admin_ticket_detail(request, public_id: str):
                 closure_images=closure_images,
             )
         )
+    except Exception as error:
+        return handle_api_error(error)
+
+
+@require_http_methods(["POST"])
+def admin_ticket_closure_evidence(request, public_id: str):
+    try:
+        actor, _session_payload = require_request_admin_session(request)
+        return JsonResponse(add_closed_ticket_evidence(
+            public_id, actor, request.FILES.getlist("closureImages"), request.POST.get("note", ""),
+        ))
     except Exception as error:
         return handle_api_error(error)
 

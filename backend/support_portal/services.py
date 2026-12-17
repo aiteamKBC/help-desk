@@ -896,6 +896,15 @@ def validate_closure_email_image(uploaded_file: Any) -> None:
         raise ApiError(400, "Choose a valid PNG, JPEG, WebP, or GIF image.")
 
 
+def validate_closure_evidence_images(images: list[Any]) -> None:
+    if len(images) > CLOSURE_IMAGE_MAX_FILES:
+        raise ApiError(400, "Attach up to 5 closure evidence images.")
+    if sum(image.size for image in images) > CLOSURE_IMAGE_MAX_TOTAL_BYTES:
+        raise ApiError(400, "Closure evidence images must be 10 MB or less in total.")
+    for image in images:
+        validate_closure_email_image(image)
+
+
 def store_uploaded_message_attachment(ticket_public_id: str, uploaded_file: Any) -> dict[str, Any]:
     return store_uploaded_ticket_attachment(f"{sanitize_text(ticket_public_id)}/{CHAT_ATTACHMENT_STORAGE_SEGMENT}", uploaded_file)
 
@@ -11019,6 +11028,7 @@ def serialize_ticket_summary(row: dict[str, Any]) -> dict[str, Any]:
             or ticket_metadata.get("queue_assigned_at")
         ) if row.get("assigned_agent_id") else None,
         "resolvedBy": normalize_json_object(ticket_metadata.get("resolved_by")) if row.get("status") == "Closed" else {},
+        "hasResolutionReply": normalize_bool(row.get("has_resolution_reply")),
         "assignedTeam": row.get("assigned_team") or "Unassigned",
         "chatId": build_public_chat_id(row.get("public_id"), row.get("conversation_id"), conversation_metadata),
         "chatIsActive": is_active_conversation(conversation_metadata)
@@ -16724,6 +16734,27 @@ def get_admin_ticket_sql_select_clause() -> str:
           t.can_show_conversation,
           t.can_receive_chat,
           t.resolution_reason,
+          CASE WHEN t.status = 'Closed' THEN (
+            EXISTS (
+              SELECT 1
+              FROM ticket_attachments attachment
+              WHERE attachment.ticket_id = t.id
+                AND attachment.metadata->>'source' IN ('closure_evidence', 'closure_email')
+            )
+            OR EXISTS (
+              SELECT 1
+              FROM ticket_history reply
+              WHERE reply.ticket_id = t.id
+                AND reply.event_type = 'closure_email_requested'
+                AND reply.id > (
+                  SELECT MAX(closing.id)
+                  FROM ticket_history closing
+                  WHERE closing.ticket_id = t.id
+                    AND closing.event_type = 'status_changed'
+                    AND closing.payload->>'to' = 'Closed'
+                )
+            )
+          ) ELSE FALSE END AS has_resolution_reply,
           t.sla_status,
           t.metadata,
           t.evidence_count,
@@ -17577,6 +17608,62 @@ def get_admin_ticket_detail_response(public_id: str, actor: dict[str, Any] | Non
     if not detail:
         raise ApiError(404, "Ticket not found.")
 
+    return detail
+
+
+def add_closed_ticket_evidence(
+    public_id: str, actor: dict[str, Any], images: list[Any], note: str,
+) -> dict[str, Any]:
+    note = sanitize_text(note)
+    if not images:
+        raise ApiError(400, "Choose at least one closure evidence image.")
+    if len(note) > 5000:
+        raise ApiError(400, "The closure evidence note is too long.")
+    validate_closure_evidence_images(images)
+
+    stored_images: list[dict[str, Any]] = []
+    try:
+        with transaction.atomic():
+            ticket = run_query_one(
+                """
+                SELECT id, public_id, technical_subcategory, assigned_team, metadata, status, is_archived
+                FROM tickets
+                WHERE public_id = %s
+                FOR UPDATE
+                """,
+                [public_id],
+            )
+            if not ticket:
+                raise ApiError(404, "Ticket not found.")
+            require_actor_can_access_admin_ticket(actor, ticket)
+            if normalize_bool(ticket.get("is_archived")):
+                raise ApiError(409, "Restore this ticket before editing it.")
+            if ticket["status"] != "Closed":
+                raise ApiError(409, "This ticket is no longer closed.")
+
+            stored_images = store_uploaded_ticket_attachments(public_id, images)
+            attachments = insert_ticket_attachment_rows(
+                ticket["id"], public_id, stored_images,
+                metadata_overrides={"source": "closure_evidence", "sentWithEmail": False, "note": note},
+            )
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE tickets SET evidence_count = COALESCE(evidence_count, 0) + %s WHERE id = %s",
+                    [len(attachments), ticket["id"]],
+                )
+            history_actor = {"id": actor["id"], "role": actor["role"], "label": actor.get("full_name") or actor["username"]}
+            for attachment in attachments:
+                insert_history_event(
+                    ticket["id"], "closure_evidence_added", history_actor,
+                    {"attachmentId": attachment["attachmentId"], "name": attachment["name"], "sentWithEmail": False, "note": note},
+                )
+            detail = fetch_admin_ticket_detail(public_id)
+            if detail is None:
+                raise ApiError(404, "Ticket not found.")
+    except Exception:
+        for image in stored_images:
+            delete_support_attachment_file(image["storageKey"])
+        raise
     return detail
 
 
@@ -21212,12 +21299,7 @@ def update_admin_ticket(
     if closure_image_files:
         if requested_status != "Closed":
             raise ApiError(400, "Closure evidence can only be added while closing a ticket.")
-        if len(closure_image_files) > CLOSURE_IMAGE_MAX_FILES:
-            raise ApiError(400, "Attach up to 5 closure evidence images.")
-        if sum(image.size for image in closure_image_files) > CLOSURE_IMAGE_MAX_TOTAL_BYTES:
-            raise ApiError(400, "Closure evidence images must be 10 MB or less in total.")
-        for image in closure_image_files:
-            validate_closure_email_image(image)
+        validate_closure_evidence_images(closure_image_files)
 
     if uploaded_documentation_files and requested_documentation is None:
         raise ApiError(400, "Documentation payload is required when uploading documentation attachments.")

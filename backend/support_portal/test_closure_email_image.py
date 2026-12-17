@@ -13,6 +13,56 @@ from support_portal import graph_mail, services, views
 
 
 class ClosureEmailImageTests(SimpleTestCase):
+    def test_post_closure_evidence_appends_images_and_counts_without_changing_status(self):
+        public_id = "KBC-000017"
+        actor = {"id": 3, "role": "admin", "username": "support"}
+        ticket = {"id": 17, "public_id": public_id, "status": "Closed", "is_archived": False}
+        image = SimpleUploadedFile("proof.png", b"\x89PNG\r\n\x1a\nimage", content_type="image/png")
+        stored = {"name": "proof.png", "storageKey": f"{public_id}/proof.png"}
+        detail = {"ticket": {"id": public_id, "status": "Closed", "evidenceCount": 2}}
+        request = RequestFactory().post(
+            f"/api/admin/tickets/{public_id}/closure-evidence",
+            {"note": " Verified the fix ", "closureImages": [image]},
+        )
+        cursor = MagicMock()
+        with (
+            patch.object(views, "require_request_admin_session", return_value=(actor, {})),
+            patch.object(services.transaction, "atomic", return_value=nullcontext()),
+            patch.object(services, "run_query_one", return_value=ticket),
+            patch.object(services, "require_actor_can_access_admin_ticket") as authorize,
+            patch.object(services, "store_uploaded_ticket_attachments", return_value=[stored]),
+            patch.object(services, "insert_ticket_attachment_rows", return_value=[{**stored, "attachmentId": 56}]) as insert,
+            patch.object(services, "insert_history_event") as history,
+            patch.object(services, "fetch_admin_ticket_detail", return_value=detail),
+            patch.object(services, "connection") as connection,
+        ):
+            connection.cursor.return_value.__enter__.return_value = cursor
+            response = views.admin_ticket_closure_evidence(request, public_id)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.content), detail)
+        authorize.assert_called_once_with(actor, ticket)
+        insert.assert_called_once_with(17, public_id, [stored], metadata_overrides={
+            "source": "closure_evidence", "sentWithEmail": False, "note": "Verified the fix",
+        })
+        cursor.execute.assert_called_once_with(
+            "UPDATE tickets SET evidence_count = COALESCE(evidence_count, 0) + %s WHERE id = %s", [1, 17],
+        )
+        self.assertEqual(history.call_args.args[1], "closure_evidence_added")
+        self.assertEqual(history.call_args.args[3]["note"], "Verified the fix")
+
+    def test_post_closure_evidence_checks_current_status_before_uploading(self):
+        image = SimpleUploadedFile("proof.png", b"\x89PNG\r\n\x1a\nimage", content_type="image/png")
+        with (
+            patch.object(services.transaction, "atomic", return_value=nullcontext()),
+            patch.object(services, "run_query_one", return_value={"status": "Open", "is_archived": False}),
+            patch.object(services, "require_actor_can_access_admin_ticket"),
+            patch.object(services, "store_uploaded_ticket_attachments") as store,
+        ):
+            with self.assertRaisesMessage(services.ApiError, "This ticket is no longer closed."):
+                services.add_closed_ticket_evidence("KBC-000017", {}, [image], "")
+        store.assert_not_called()
+
     def test_closing_ticket_stores_and_queues_selected_images(self):
         ticket = {
             "id": 17, "public_id": "KBC-000017", "learner_id": 44,

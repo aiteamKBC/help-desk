@@ -25,6 +25,7 @@ it("shows the note and email choice recorded with the latest closure", async () 
   render(<TicketClosureDetailsDialog ticketId="KBC-TEST" onClose={onClose} loadTicket={loadTicket} onViewActivity={onViewActivity} />);
 
   expect(await screen.findByText("Fixed the login problem")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Reply to requester" })).toBeVisible();
   expect(screen.getByText("Closure email queued")).toBeInTheDocument();
   expect(screen.getByText("Your ticket is closed")).toBeInTheDocument();
   expect(screen.queryByText("Later follow-up note")).not.toBeInTheDocument();
@@ -66,6 +67,7 @@ it("shows closure evidence even when no email was requested", async () => {
   render(<TicketClosureDetailsDialog ticketId="KBC-TEST" onClose={vi.fn()} loadTicket={async () => noEmailDetail} onViewActivity={vi.fn()} />);
 
   expect(await screen.findByText("proof.png")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Resolution evidence (1)" })).toBeVisible();
   expect(screen.getByRole("img", { name: "proof.png" })).toHaveClass("w-full", "object-contain");
   expect(screen.getByText("No closure email requested")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Open full size" })).toHaveAttribute("href", "/proof.png");
@@ -84,4 +86,29 @@ it("shows an image attached to a closure email in the same quick view", async ()
   expect(await screen.findByRole("img", { name: "emailed-proof.png" })).toBeInTheDocument();
   expect(screen.getByText("Closure email queued")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Open full size" })).toHaveAttribute("href", "/emailed-proof.png");
+});
+
+it("adds evidence and a note to an already closed ticket without leaving details", async () => {
+  const onAddEvidence = vi.fn(async () => ({
+    ...detail,
+    attachments: [{
+      id: 4, name: "new-proof.png", mimeType: "image/png", storageUrl: "/new-proof.png",
+      metadata: { source: "closure_evidence", note: "Verified the fix." },
+    }],
+  }));
+  render(<TicketClosureDetailsDialog ticketId="KBC-TEST" onClose={vi.fn()} loadTicket={async () => detail}
+    onViewActivity={vi.fn()} onAddEvidence={onAddEvidence} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Add closure evidence" }));
+  const image = new File(["image"], "new-proof.png", { type: "image/png" });
+  fireEvent.change(screen.getByLabelText("Evidence images"), { target: { files: [image] } });
+  fireEvent.change(screen.getByLabelText("Internal evidence note (optional)"), { target: { value: "Verified the fix." } });
+  fireEvent.click(screen.getByRole("button", { name: "Save evidence" }));
+
+  expect(await screen.findByRole("img", { name: "new-proof.png" })).toBeInTheDocument();
+  expect(screen.getByText("Verified the fix.")).toBeInTheDocument();
+  expect(screen.getByText("Fixed the login problem")).toBeInTheDocument();
+  expect(screen.getByText("Closure email queued")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add closure evidence" })).toBeInTheDocument();
+  expect(onAddEvidence).toHaveBeenCalledWith("KBC-TEST", [image], "Verified the fix.");
 });

@@ -556,7 +556,7 @@ describe("AgentDashboard runtime", () => {
     }]));
     await waitFor(() => expect(screen.getByRole("button", { name: "Change status for KBC-000001" })).toHaveTextContent("Closed"));
     expect(screen.queryByRole("heading", { name: "Ticket KBC-000001" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "View closure details for KBC-000001" }));
+    fireEvent.click(screen.getByRole("button", { name: "View resolution for KBC-000001" }));
     expect(await screen.findByText("Issue resolved")).toBeInTheDocument();
     expect(screen.getByText("No closure email requested")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Ticket KBC-000001" })).not.toBeInTheDocument();
@@ -607,7 +607,8 @@ describe("AgentDashboard runtime", () => {
   });
 
   it("uploads closure evidence without requesting an email", async () => {
-    let detail = buildRuntimeTicketDetail("KBC-000001");
+    const initialDetail = buildRuntimeTicketDetail("KBC-000001");
+    let detail = { ...initialDetail, ticket: { ...initialDetail.ticket, hasResolutionReply: false } };
     let submitted: FormData | null = null;
     let draftRequested = false;
     const originalFetch = globalThis.fetch;
@@ -616,7 +617,7 @@ describe("AgentDashboard runtime", () => {
       if (url.endsWith("/closure-email-draft")) draftRequested = true;
       if (url === "/api/admin/tickets/KBC-000001" && init?.method === "POST") {
         submitted = init.body as FormData;
-          detail = { ...detail, ticket: { ...detail.ticket, status: "Closed", evidenceCount: 2 } };
+        detail = { ...detail, ticket: { ...detail.ticket, status: "Closed", evidenceCount: 2, hasResolutionReply: true } };
         return new Response(JSON.stringify(detail), { status: 200 });
       }
       if (url.startsWith("/api/admin/tickets") && !url.includes("/metrics")) {
@@ -641,6 +642,7 @@ describe("AgentDashboard runtime", () => {
     expect(JSON.parse(String(submitted!.get("closureNotification")))).toEqual({ send: false, subject: "", message: "" });
     expect(submitted!.get("note")).toBe("Resolved with proof");
     expect(draftRequested).toBe(false);
+    expect(await screen.findByRole("button", { name: "View resolution reply for KBC-000001" })).toBeVisible();
   });
 
   it.each([

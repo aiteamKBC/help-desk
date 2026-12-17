@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { closureImageAccept, validateClosureEvidenceImages } from "@/lib/closureEvidence";
 
 export interface ClosureNotificationInput {
   send: boolean;
@@ -14,11 +15,6 @@ export interface ClosureNotificationInput {
   message: string;
   images?: File[];
 }
-
-export const MAX_CLOSURE_IMAGE_BYTES = 3 * 1024 * 1024;
-export const MAX_CLOSURE_IMAGES = 5;
-export const MAX_CLOSURE_IMAGES_TOTAL_BYTES = 10 * 1024 * 1024;
-const CLOSURE_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
 interface SelectedClosureImage {
   id: number;
@@ -121,20 +117,9 @@ export function CloseTicketForm({
 
   function addImages(files: File[]) {
     if (!files.length || isSaving) return;
-    if (images.length + files.length > MAX_CLOSURE_IMAGES) {
-      setImageError(`Choose up to ${MAX_CLOSURE_IMAGES} images.`);
-      return;
-    }
-    if (files.some((file) => !CLOSURE_IMAGE_TYPES.includes(file.type))) {
-      setImageError("Choose PNG, JPEG, WebP, or GIF images only.");
-      return;
-    }
-    if (files.some((file) => !file.size || file.size >= MAX_CLOSURE_IMAGE_BYTES)) {
-      setImageError("Each image must be smaller than 3 MB.");
-      return;
-    }
-    if ([...images.map((image) => image.file), ...files].reduce((sum, file) => sum + file.size, 0) > MAX_CLOSURE_IMAGES_TOTAL_BYTES) {
-      setImageError("Images must be 10 MB or less in total.");
+    const error = validateClosureEvidenceImages([...images.map((image) => image.file), ...files]);
+    if (error) {
+      setImageError(error);
       return;
     }
 
@@ -198,7 +183,7 @@ export function CloseTicketForm({
               className={`space-y-3 rounded-xl border-2 border-dashed p-4 transition-colors ${isDraggingImage ? "border-primary bg-primary/10" : "border-primary/30 bg-primary/5"}`}
             >
               <div className="flex flex-wrap items-center gap-3">
-                <input id={`close-image-${ticketId}`} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple className="peer sr-only" disabled={isSaving} aria-describedby={`close-image-help-${ticketId}`} onChange={(event) => { addImages(Array.from(event.target.files || [])); event.target.value = ""; }} />
+                <input id={`close-image-${ticketId}`} type="file" accept={closureImageAccept} multiple className="peer sr-only" disabled={isSaving} aria-describedby={`close-image-help-${ticketId}`} onChange={(event) => { addImages(Array.from(event.target.files || [])); event.target.value = ""; }} />
                 <label htmlFor={`close-image-${ticketId}`} className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 peer-disabled:cursor-not-allowed peer-disabled:opacity-50">
                   <ImagePlus className="h-4 w-4" /> Choose images
                 </label>

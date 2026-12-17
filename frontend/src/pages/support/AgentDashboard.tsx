@@ -320,6 +320,7 @@ interface TicketSummary {
   inquiryPreview: string;
   status: "Open" | "Pending" | "Closed";
   statusReason: string;
+  hasResolutionReply?: boolean;
   ticketState?: TicketState;
   isQuickTicket?: boolean;
   hasBooking?: boolean;
@@ -4640,6 +4641,24 @@ const AgentDashboard = () => {
     return payload;
   }
 
+  async function addClosedTicketEvidence(ticketId: string, images: File[], note: string) {
+    const body = new FormData();
+    body.append("note", note);
+    images.forEach((image) => body.append("closureImages", image));
+    const response = await fetch(`/api/admin/tickets/${encodeURIComponent(ticketId)}/closure-evidence`, {
+      method: "POST", headers: buildCsrfHeaders(), body,
+    });
+    const payload = (await response.json().catch(() => null)) as DetailResponse | null;
+    if (!response.ok || !payload?.ticket) {
+      if ((response.status === 401 || response.status === 403) && await reconcileAdminAuthorizationFailure()) {
+        throw new Error("Admin session is required.");
+      }
+      throw new Error(payload?.message || "Could not save closure evidence.");
+    }
+    syncDetailAcrossViews(payload);
+    return payload;
+  }
+
   async function openAttachmentPopup(ticket: TicketSummary) {
     attachmentPopupTicketIdRef.current = ticket.id;
     setAttachmentPopupTicket(ticket);
@@ -7767,7 +7786,7 @@ const AgentDashboard = () => {
                                 disabled={!hasFullAdminAccess || Boolean(ticket.isArchived)}
                                 onConfirm={(status, note, closureNotification) => updateDashboardTicketStatus(ticket, status, note, closureNotification)} />
                               {ticket.status === "Closed" ? (
-                                <ClosureDetailsButton ticketId={ticket.id} compact onOpen={() => setClosureDetailsTicketId(ticket.id)} />
+                                <TicketResolutionButton ticket={ticket} onOpen={() => setClosureDetailsTicketId(ticket.id)} />
                               ) : null}
                             </div>
                             <div className="mt-2 text-xs text-muted-foreground">
@@ -7782,7 +7801,7 @@ const AgentDashboard = () => {
                                   disabled={!hasFullAdminAccess || Boolean(ticket.isArchived)}
                                   onConfirm={(status, note, closureNotification) => updateDashboardTicketStatus(ticket, status, note, closureNotification)} />
                                 {ticket.status === "Closed" ? (
-                                  <ClosureDetailsButton ticketId={ticket.id} onOpen={() => setClosureDetailsTicketId(ticket.id)} />
+                                  <TicketResolutionButton ticket={ticket} onOpen={() => setClosureDetailsTicketId(ticket.id)} />
                                 ) : null}
                               </div>
                             </td>
@@ -9983,9 +10002,11 @@ const AgentDashboard = () => {
 
       {closureDetailsTicketId ? (
         <TicketClosureDetailsDialog
+          key={closureDetailsTicketId}
           ticketId={closureDetailsTicketId}
           onClose={() => setClosureDetailsTicketId("")}
           loadTicket={fetchTicketDetail}
+          onAddEvidence={addClosedTicketEvidence}
           onViewActivity={(ticketId) => void openTicket(ticketId, "activity")}
         />
       ) : null}
@@ -18396,20 +18417,23 @@ function filterDashboardTicketsByAssignee(
   );
 }
 
-function ClosureDetailsButton({ ticketId, compact = false, onOpen }: { ticketId: string; compact?: boolean; onOpen: () => void }) {
+function TicketResolutionButton({ ticket, onOpen }: { ticket: TicketSummary; onOpen: () => void }) {
+  const label = ticket.hasResolutionReply ? "Resolution reply" : "Resolution";
   return (
     <Button
       type="button"
       size="sm"
       variant="outline"
-      className="h-8 max-w-full gap-1.5 rounded-lg border-border/80 bg-background px-2.5 text-[11px] font-semibold text-foreground shadow-sm hover:border-primary/30 hover:bg-primary/5 hover:text-primary"
-      aria-label={`View closure details for ${ticketId}`}
+      className={cn(
+        "h-8 gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold",
+        ticket.hasResolutionReply ? "border-primary/30 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary" : "text-muted-foreground",
+      )}
+      aria-label={`View ${label.toLowerCase()} for ${ticket.id}`}
       onClick={(event) => { event.stopPropagation(); onOpen(); }}
       onKeyDown={(event) => event.stopPropagation()}
     >
-      <FileText className="h-3.5 w-3.5 shrink-0 text-primary/80" aria-hidden="true" />
-      <span className="truncate">{compact ? "Details" : "Closure details"}</span>
-      {!compact ? <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
+      <MessageSquareText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      {label}
     </Button>
   );
 }
