@@ -124,6 +124,7 @@ it("pastes a screenshot and saves it with an evidence note on an already closed 
   await waitFor(() => expect(thumbnail).toBeEnabled());
   fireEvent.click(thumbnail);
   expect(screen.getByAltText("Preview of Screenshot-1.png")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Close preview" }));
   fireEvent.change(screen.getByLabelText("Evidence note (optional)"), { target: { value: "Verified the fix." } });
   fireEvent.click(screen.getByRole("button", { name: "Save evidence" }));
 

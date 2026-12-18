@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ClipboardPaste, ImagePlus, Upload, X } from "lucide-react";
+import { ClipboardPaste, Expand, ImagePlus, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { EvidenceImagePreview } from "@/components/support/EvidenceImagePreview";
 import { closureImageAccept, validateClosureEvidenceImages } from "@/lib/closureEvidence";
 import { cn } from "@/lib/utils";
 
@@ -11,10 +12,10 @@ const clipboardImageExtensions: Record<string, string> = {
   "image/gif": "gif",
 };
 
-function EvidenceThumbnail({ file, disabled, onPreview }: {
+function EvidencePreviewButton({ file, disabled, onPreview }: {
   file: File;
   disabled: boolean;
-  onPreview: (src: string) => void;
+  onPreview: (src: string, trigger: HTMLButtonElement) => void;
 }) {
   const [src, setSrc] = useState("");
   useEffect(() => {
@@ -28,9 +29,14 @@ function EvidenceThumbnail({ file, disabled, onPreview }: {
   }, [file]);
 
   return (
-    <button type="button" disabled={!src || disabled} onClick={() => onPreview(src)}
-      aria-label={`Preview ${file.name}`} className="grid size-12 shrink-0 place-items-center overflow-hidden rounded-md bg-muted">
-      {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : <ImagePlus className="size-5 text-muted-foreground" />}
+    <button type="button" disabled={!src || disabled} onClick={(event) => onPreview(src, event.currentTarget)}
+      aria-label={`Preview ${file.name}`} aria-haspopup="dialog"
+      className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+      <span className="grid size-12 shrink-0 place-items-center overflow-hidden rounded-md bg-muted">
+        {src ? <img src={src} alt="" className="size-full object-contain" /> : <ImagePlus className="size-5 text-muted-foreground" />}
+      </span>
+      <span className="min-w-0 flex-1 truncate text-xs font-medium" title={file.name}>{file.name}</span>
+      <Expand className="mr-1 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
     </button>
   );
 }
@@ -52,6 +58,7 @@ export function ClosureEvidencePicker({ files, onChange, label, disabled, focusO
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<{ file: File; src: string } | null>(null);
+  const previewTrigger = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (focusOnMount) dropZone.current?.focus();
@@ -140,8 +147,10 @@ export function ClosureEvidencePicker({ files, onChange, label, disabled, focusO
           <ul className="grid gap-2 sm:grid-cols-2">
             {files.map((file, index) => (
               <li key={`${file.name}-${file.lastModified}-${index}`} className="flex min-w-0 items-center gap-2 rounded-lg border bg-background p-2">
-                <EvidenceThumbnail file={file} disabled={disabled} onPreview={(src) => setPreview({ file, src })} />
-                <span className="min-w-0 flex-1 truncate text-xs font-medium" title={file.name}>{file.name}</span>
+                <EvidencePreviewButton file={file} disabled={disabled} onPreview={(src, trigger) => {
+                  previewTrigger.current = trigger;
+                  setPreview({ file, src });
+                }} />
                 <Button type="button" variant="ghost" size="icon" onClick={() => {
                   onChange(files.filter((_, position) => position !== index));
                   if (preview?.file === file) setPreview(null);
@@ -152,17 +161,12 @@ export function ClosureEvidencePicker({ files, onChange, label, disabled, focusO
               </li>
             ))}
           </ul>
-          {preview ? (
-            <div className="space-y-2 rounded-lg border bg-background p-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-sm font-medium">{preview.file.name}</span>
-                <Button type="button" variant="ghost" size="sm" onClick={() => setPreview(null)}>Close preview</Button>
-              </div>
-              <img src={preview.src} alt={`Preview of ${preview.file.name}`} className="max-h-72 w-full rounded object-contain" />
-            </div>
-          ) : null}
         </div>
       ) : null}
+      {preview && files.includes(preview.file) && (
+        <EvidenceImagePreview src={preview.src} fileName={preview.file.name} onClose={() => setPreview(null)}
+          onRestoreFocus={() => previewTrigger.current?.focus()} />
+      )}
       {children}
     </div>
   );
