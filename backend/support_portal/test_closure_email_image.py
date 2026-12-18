@@ -133,7 +133,7 @@ class ClosureEmailImageTests(SimpleTestCase):
             patch.object(services, "require_actor_can_access_admin_ticket"),
             patch.object(services, "resolve_next_sla_state", return_value=("On Track", False, None)),
             patch.object(services, "connection", mock_connection),
-            patch.object(services, "insert_history_event"),
+            patch.object(services, "insert_history_event") as history,
             patch.object(services, "get_latest_ticket_escalation_notification", return_value=None),
             patch.object(services, "fetch_admin_ticket_detail", return_value=detail),
             patch.object(services, "store_uploaded_ticket_attachments", return_value=[stored_image, stored_second]) as store,
@@ -154,6 +154,9 @@ class ClosureEmailImageTests(SimpleTestCase):
         self.assertEqual(insert.call_args.kwargs["metadata_overrides"], {"source": "closure_evidence", "sentWithEmail": True})
         self.assertEqual(queue.call_args.kwargs["attachments"], [inserted_image, inserted_second])
         self.assertEqual([item["name"] for item in queue.call_args.kwargs["closure_email"]["attachments"]], ["steps.png", "result.png"])
+        request_event = next(call.args[3] for call in history.call_args_list if call.args[1] == "closure_email_requested")
+        self.assertTrue(request_event["closureEmailId"])
+        self.assertEqual(request_event["closureEmailId"], queue.call_args.kwargs["closure_email"]["id"])
 
     def test_closing_without_email_saves_evidence_and_queues_no_email(self):
         ticket = {

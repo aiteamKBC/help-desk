@@ -7275,6 +7275,7 @@ def deliver_support_notification(
 
     delivered_at = datetime.now(timezone.utc)
     delivered = bool(result.get("delivered"))
+    closure_email_id = sanitize_text(normalize_json_object(payload.get("closureEmail")).get("id"))
     if delivered and sent_metadata_key:
         try:
             persist_ticket_metadata_patch(ticket_id, {sent_metadata_key: serialize_datetime_value(delivered_at)})
@@ -7301,6 +7302,7 @@ def deliver_support_notification(
                 "webhookStatus": result.get("status"),
                 "webhookAttempts": result.get("attempts", 1),
                 "webhookDeliveryKey": result.get("deliveryKey", ""),
+                **({"closureEmailId": closure_email_id} if closure_email_id else {}),
                 "deliveredAt": serialize_datetime_value(delivered_at) if delivered else "",
             },
         )
@@ -21977,6 +21979,7 @@ def update_admin_ticket(
                 actor,
                 {
                     "send": send_closure_email,
+                    **({"closureEmailId": closure_email["id"]} if send_closure_email else {}),
                     "subject": closure_email_subject if send_closure_email else "",
                     "message": closure_email_message if send_closure_email else "",
                 },
