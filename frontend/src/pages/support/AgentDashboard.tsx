@@ -324,6 +324,8 @@ interface TicketSummary {
   statusReason: string;
   hasResolutionEvidence?: boolean;
   hasResolutionEmail?: boolean;
+  progressImageCount?: number;
+  hasInternalNote?: boolean;
   ticketState?: TicketState;
   isQuickTicket?: boolean;
   hasBooking?: boolean;
@@ -4663,7 +4665,7 @@ const AgentDashboard = () => {
       throw new Error(payload?.message || "Could not save evidence.");
     }
     syncDetailAcrossViews(payload);
-    if (!forClosure) toast.success(`Evidence saved on ticket ${ticketId}.`);
+    if (!forClosure) toast.success(`${images.length ? "Evidence" : "Internal note"} saved on ticket ${ticketId}.`);
     return payload;
   }
 
@@ -7794,6 +7796,7 @@ const AgentDashboard = () => {
                                 disabled={!hasFullAdminAccess || Boolean(ticket.isArchived)}
                                 onSaveEvidence={async (images, note) => { await saveTicketEvidence(ticket.id, images, note, false); }}
                                 onConfirm={(status, note, closureNotification) => updateDashboardTicketStatus(ticket, status, note, closureNotification)} />
+                              <TicketWorkButton ticket={ticket} onOpen={() => void openAttachmentPopup(ticket)} />
                               {ticket.status === "Closed" ? (
                                 <TicketResolutionButton ticket={ticket} onOpen={() => setClosureDetailsTicketId(ticket.id)} />
                               ) : null}
@@ -7810,6 +7813,7 @@ const AgentDashboard = () => {
                                   disabled={!hasFullAdminAccess || Boolean(ticket.isArchived)}
                                   onSaveEvidence={async (images, note) => { await saveTicketEvidence(ticket.id, images, note, false); }}
                                   onConfirm={(status, note, closureNotification) => updateDashboardTicketStatus(ticket, status, note, closureNotification)} />
+                                <TicketWorkButton ticket={ticket} onOpen={() => void openAttachmentPopup(ticket)} />
                                 {ticket.status === "Closed" ? (
                                   <TicketResolutionButton ticket={ticket} onOpen={() => setClosureDetailsTicketId(ticket.id)} />
                                 ) : null}
@@ -9883,7 +9887,7 @@ const AgentDashboard = () => {
                     </div>
 
                     <TicketEvidenceList title="Progress evidence"
-                      files={activeDetail.attachments.filter((file) => file.metadata?.source === "progress_evidence")} />
+                      files={getProgressEvidenceAttachments(activeDetail.attachments)} />
                     <TicketEvidenceList title="Closure evidence" files={getClosureEvidenceAttachments(activeDetail.attachments)} />
 
                   </TabsContent>
@@ -10034,7 +10038,7 @@ const AgentDashboard = () => {
               ) : null}
             </DialogTitle>
             <DialogDescription>
-              The requester's note and attachments, plus any closure evidence saved by support.
+              Support updates, requester attachments, and closure evidence.
             </DialogDescription>
           </DialogHeader>
 
@@ -10050,18 +10054,31 @@ const AgentDashboard = () => {
             (() => {
               const requesterAttachments = getRequesterEvidenceAttachments(attachmentPopupDetail.attachments);
               const closureAttachments = getClosureEvidenceAttachments(attachmentPopupDetail.attachments);
+              const progressAttachments = getProgressEvidenceAttachments(attachmentPopupDetail.attachments);
+              const internalNote = attachmentPopupDetail.history.find((item) => (
+                (item.eventType === "internal_note" || item.eventType === "progress_evidence_added")
+                && getActivityPayloadTextValue(item.payload.note)
+              ));
               const noteText = attachmentPopupDetail.ticket.inquiry?.trim();
               return (
                 <div className="max-h-[70vh] space-y-4 overflow-y-auto">
-                  <section>
-                    <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                      Note
-                    </div>
-                    <div className="whitespace-pre-wrap rounded-xl border bg-secondary/40 p-3 text-sm leading-6">
-                      {noteText || "No note was submitted."}
-                    </div>
-                  </section>
+                  {internalNote ? (
+                    <section>
+                      <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                        Latest internal note
+                      </div>
+                      <div className="rounded-xl border bg-secondary/40 p-3">
+                        <p className="whitespace-pre-wrap break-words text-sm leading-6">
+                          {getActivityPayloadTextValue(internalNote.payload.note)}
+                        </p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {[internalNote.actorLabel, formatDateTime(internalNote.createdAt)].filter(Boolean).join(" · ")}
+                        </p>
+                      </div>
+                    </section>
+                  ) : null}
                   {[
+                    ...(progressAttachments.length ? [{ title: "Progress evidence", files: progressAttachments, empty: "" }] : []),
                     { title: "Requester images & files", files: requesterAttachments, empty: "No requester images or files were attached." },
                     { title: "Closure evidence", files: closureAttachments, empty: "No closure evidence was attached." },
                   ].map((section) => (
@@ -10114,6 +10131,14 @@ const AgentDashboard = () => {
                       )}
                     </section>
                   ))}
+                  <section>
+                    <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Requester note
+                    </div>
+                    <div className="whitespace-pre-wrap rounded-xl border bg-secondary/40 p-3 text-sm leading-6">
+                      {noteText || "No note was submitted."}
+                    </div>
+                  </section>
                 </div>
               );
             })()
@@ -14434,7 +14459,7 @@ const CoverageTicketWorkspace = ({
             onSaveDetails={onSaveDetails}
           />
           <TicketEvidenceList title="Progress evidence"
-            files={attachments.filter((file) => file.metadata?.source === "progress_evidence")} />
+            files={getProgressEvidenceAttachments(attachments)} />
           <TicketEvidenceList title="Closure evidence" files={getClosureEvidenceAttachments(attachments)} />
         </TabsContent>
       </Tabs>
@@ -17559,6 +17584,10 @@ function getClosureEvidenceAttachments(attachments: AttachmentItem[]): Attachmen
   });
 }
 
+function getProgressEvidenceAttachments(attachments: AttachmentItem[]): AttachmentItem[] {
+  return attachments.filter((file) => file.metadata?.source === "progress_evidence");
+}
+
 function toAttachmentPreviewItem(file: AttachmentItem): AttachmentPreviewItem {
   return {
     id: file.id,
@@ -17577,10 +17606,11 @@ function getNavigableRequesterImages(attachments: AttachmentItem[]): AttachmentP
 }
 
 function getNavigableEvidenceImages(attachments: AttachmentItem[]): AttachmentPreviewItem[] {
-  return [...getNavigableRequesterImages(attachments), ...getClosureEvidenceAttachments(attachments)
+  const supportImages = [...getProgressEvidenceAttachments(attachments), ...getClosureEvidenceAttachments(attachments)]
     .filter((file) => Boolean(file.storageUrl))
     .map(toAttachmentPreviewItem)
-    .filter((file) => getAttachmentPreviewKind(file) === "image")];
+    .filter((file) => getAttachmentPreviewKind(file) === "image");
+  return [...getNavigableRequesterImages(attachments), ...supportImages];
 }
 
 function getAttachmentPreviewKind(file: Pick<AttachmentPreviewItem, "mimeType" | "source"> | null | undefined) {
@@ -18427,6 +18457,25 @@ function filterDashboardTicketsByAssignee(
   return tickets.filter((ticket) =>
     ticket.assignedAgentId === agentId
     || isTicketLinkedToEscalationAgent(ticket, agentId),
+  );
+}
+
+function TicketWorkButton({ ticket, onOpen }: { ticket: TicketSummary; onOpen: () => void }) {
+  const imageCount = ticket.progressImageCount ?? 0;
+  if (!imageCount && !ticket.hasInternalNote) return null;
+
+  const imagesLabel = imageCount ? `${imageCount} work ${imageCount === 1 ? "image" : "images"}` : "";
+  const label = [imagesLabel, ticket.hasInternalNote ? "Internal note" : ""].filter(Boolean).join(" · ");
+  const Icon = imageCount ? ImageIcon : FileText;
+  return (
+    <Button type="button" size="sm" variant="outline"
+      className="h-auto min-h-7 gap-1.5 whitespace-normal rounded-lg border-primary/30 bg-primary/10 px-2 py-1 text-left text-[11px] font-semibold text-primary hover:bg-primary/15"
+      aria-label={`View work updates for ${ticket.id}: ${label}`}
+      onClick={(event) => { event.stopPropagation(); onOpen(); }}
+      onKeyDown={(event) => event.stopPropagation()}>
+      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      {label}
+    </Button>
   );
 }
 

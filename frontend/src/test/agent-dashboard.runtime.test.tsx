@@ -519,13 +519,29 @@ describe("AgentDashboard runtime", () => {
 
   it("saves progress evidence from the status dialog without a status update", async () => {
     const detail = buildRuntimeTicketDetail("KBC-000001");
+    const updatedDetail = {
+      ...detail,
+      ticket: { ...detail.ticket, progressImageCount: 1, hasInternalNote: true },
+      attachments: [{
+        id: 56, name: "Screenshot-1.png", mimeType: "image/png", size: 5,
+        storageUrl: "/api/admin/tickets/KBC-000001/attachments/56/download",
+        metadata: { source: "progress_evidence" },
+      }],
+      history: [{
+        id: 1, eventType: "progress_evidence_added", actorLabel: "Ayman Badewi",
+        payload: { note: "Verified the first fix" }, createdAt: "2026-06-14T10:00:00.000Z",
+      }],
+    };
     const writes: { url: string; body: BodyInit | null | undefined }[] = [];
     const originalFetch = globalThis.fetch;
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.startsWith("/api/admin/tickets") && init?.method && init.method !== "GET") {
         writes.push({ url, body: init.body });
-        return new Response(JSON.stringify(detail), { status: 200 });
+        return new Response(JSON.stringify(updatedDetail), { status: 200 });
+      }
+      if (url === "/api/admin/tickets/KBC-000001") {
+        return new Response(JSON.stringify(updatedDetail), { status: 200 });
       }
       if (url.startsWith("/api/admin/tickets") && !url.includes("/metrics")) {
         return new Response(JSON.stringify({ tickets: [detail.ticket] }), { status: 200 });
@@ -550,6 +566,11 @@ describe("AgentDashboard runtime", () => {
     expect(form.get("note")).toBe("Verified the first fix");
     expect(form.get("images")).toMatchObject({ name: "Screenshot-1.png", type: "image/png" });
     expect(screen.getByRole("button", { name: "Change status for KBC-000001" }).textContent).toBe(initialStatus);
+    fireEvent.click(await screen.findByRole("button", { name: /View work updates for KBC-000001.*1 work image.*Internal note/ }));
+    expect(await screen.findByText("Verified the first fix")).toBeInTheDocument();
+    expect(screen.getByText("Progress evidence (1)")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Screenshot-1\.png / }));
+    expect(await screen.findByRole("heading", { name: "Screenshot-1.png" })).toBeInTheDocument();
   });
 
   it("confirms a status change directly from the table and updates the row without opening ticket details", async () => {

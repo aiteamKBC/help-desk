@@ -29,7 +29,7 @@ export function TicketStatusEditor({ ticketId, status, label, disabled, onConfir
 
   async function confirm() {
     if (inFlight.current || disabled || nextStatus === "Closed") return;
-    if (canSaveEvidence ? !images.length : nextStatus === status || !note.trim()) return;
+    if (canSaveEvidence ? !images.length && !note.trim() : nextStatus === status || !note.trim()) return;
     inFlight.current = true;
     setSaving(true);
     setError("");
@@ -89,7 +89,7 @@ export function TicketStatusEditor({ ticketId, status, label, disabled, onConfir
             <DialogHeader>
               <DialogTitle>Update status · {ticketId}</DialogTitle>
               <DialogDescription>
-                {onSaveEvidence && status !== "Closed" ? "Change the status or save evidence on this ticket." : "Choose a status and record an internal note."}
+                {onSaveEvidence && status !== "Closed" ? "Change the status or save an internal note or evidence." : "Choose a status and record an internal note."}
               </DialogDescription>
             </DialogHeader>
             <div className="flex flex-wrap gap-2" role="group" aria-label="New ticket status">
@@ -123,10 +123,10 @@ export function TicketStatusEditor({ ticketId, status, label, disabled, onConfir
               <div className="flex shrink-0 justify-end gap-2 border-t px-5 py-4 sm:px-6">
                 <Button type="button" variant="outline" size="sm" disabled={saving} onClick={() => setOpen(false)}>Cancel</Button>
                 <Button type="button" size="sm"
-                  disabled={saving || disabled || (canSaveEvidence ? !images.length : nextStatus === status || !note.trim())}
+                  disabled={saving || disabled || (canSaveEvidence ? !images.length && !note.trim() : nextStatus === status || !note.trim())}
                   onClick={() => void confirm()}>
                   {saving && <LoaderCircle className="mr-2 h-3 w-3 animate-spin" />}
-                  {saving ? "Saving..." : canSaveEvidence ? "Save evidence" : "Confirm change"}
+                  {saving ? "Saving..." : canSaveEvidence ? (note.trim() && !images.length ? "Save note" : "Save evidence") : "Confirm change"}
                 </Button>
               </div>
             </>

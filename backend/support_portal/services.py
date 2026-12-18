@@ -11038,6 +11038,8 @@ def serialize_ticket_summary(row: dict[str, Any]) -> dict[str, Any]:
         "hasResolutionEvidence": has_resolution_evidence,
         "hasResolutionEmail": has_resolution_email,
         "hasResolutionReply": has_resolution_evidence or has_resolution_email,
+        "progressImageCount": int(row.get("progress_image_count") or 0),
+        "hasInternalNote": normalize_bool(row.get("has_internal_note")),
         "assignedTeam": row.get("assigned_team") or "Unassigned",
         "chatId": build_public_chat_id(row.get("public_id"), row.get("conversation_id"), conversation_metadata),
         "chatIsActive": is_active_conversation(conversation_metadata)
@@ -16743,6 +16745,19 @@ def get_admin_ticket_sql_select_clause() -> str:
           t.can_show_conversation,
           t.can_receive_chat,
           t.resolution_reason,
+          (
+            SELECT COUNT(*)
+            FROM ticket_attachments attachment
+            WHERE attachment.ticket_id = t.id
+              AND attachment.metadata->>'source' = 'progress_evidence'
+          ) AS progress_image_count,
+          EXISTS (
+            SELECT 1
+            FROM ticket_history entry
+            WHERE entry.ticket_id = t.id
+              AND entry.event_type IN ('internal_note', 'progress_evidence_added')
+              AND NULLIF(BTRIM(entry.payload->>'note'), '') IS NOT NULL
+          ) AS has_internal_note,
           CASE WHEN t.status = 'Closed' THEN EXISTS (
             SELECT 1
             FROM ticket_attachments attachment
@@ -17632,8 +17647,10 @@ def add_ticket_evidence(
     source = "closure_evidence" if for_closure else "progress_evidence"
     evidence_label = "closure evidence" if for_closure else "progress evidence"
     note = sanitize_text(note)
-    if not images:
+    if for_closure and not images:
         raise ApiError(400, f"Choose at least one {evidence_label} image.")
+    if not images and not note:
+        raise ApiError(400, "Add a note or choose an evidence image.")
     if len(note) > 5000:
         raise ApiError(400, f"The {evidence_label} note is too long.")
     validate_closure_evidence_images(images)
@@ -17660,22 +17677,25 @@ def add_ticket_evidence(
             if not for_closure and ticket["status"] not in {"Open", "Pending"}:
                 raise ApiError(409, "This ticket is no longer open or pending.")
 
-            stored_images = store_uploaded_ticket_attachments(public_id, images)
-            attachments = insert_ticket_attachment_rows(
-                ticket["id"], public_id, stored_images,
-                metadata_overrides={"source": source, "sentWithEmail": False, "note": note},
-            )
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "UPDATE tickets SET evidence_count = COALESCE(evidence_count, 0) + %s WHERE id = %s",
-                    [len(attachments), ticket["id"]],
-                )
             history_actor = {"id": actor["id"], "role": actor["role"], "label": actor.get("full_name") or actor["username"]}
-            for attachment in attachments:
-                insert_history_event(
-                    ticket["id"], f"{source}_added", history_actor,
-                    {"attachmentId": attachment["attachmentId"], "name": attachment["name"], "sentWithEmail": False, "note": note},
+            if images:
+                stored_images = store_uploaded_ticket_attachments(public_id, images)
+                attachments = insert_ticket_attachment_rows(
+                    ticket["id"], public_id, stored_images,
+                    metadata_overrides={"source": source, "sentWithEmail": False, "note": note},
                 )
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE tickets SET evidence_count = COALESCE(evidence_count, 0) + %s WHERE id = %s",
+                        [len(attachments), ticket["id"]],
+                    )
+                for attachment in attachments:
+                    insert_history_event(
+                        ticket["id"], f"{source}_added", history_actor,
+                        {"attachmentId": attachment["attachmentId"], "name": attachment["name"], "sentWithEmail": False, "note": note},
+                    )
+            else:
+                insert_history_event(ticket["id"], "internal_note", history_actor, {"note": note})
             detail = fetch_admin_ticket_detail(public_id)
             if detail is None:
                 raise ApiError(404, "Ticket not found.")

@@ -80,6 +80,29 @@ class ClosureEmailImageTests(SimpleTestCase):
             **evidence, "technicalSubcategory": services.TECHNICAL_SUBCATEGORY_AI_TEAM,
         }))
 
+    def test_progress_update_can_save_a_note_without_an_attachment(self):
+        public_id = "KBC-000017"
+        actor = {"id": 3, "role": "admin", "username": "support"}
+        ticket = {"id": 17, "status": "Pending", "is_archived": False}
+        detail = {"ticket": {"id": public_id, "status": "Pending", "hasInternalNote": True}}
+        request = RequestFactory().post(f"/api/admin/tickets/{public_id}/progress-evidence", {"note": "Checked login"})
+        with (
+            patch.object(views, "require_request_admin_session", return_value=(actor, {})),
+            patch.object(services.transaction, "atomic", return_value=nullcontext()),
+            patch.object(services, "run_query_one", return_value=ticket),
+            patch.object(services, "require_actor_can_access_admin_ticket"),
+            patch.object(services, "store_uploaded_ticket_attachments") as store,
+            patch.object(services, "insert_history_event") as history,
+            patch.object(services, "fetch_admin_ticket_detail", return_value=detail),
+        ):
+            response = views.admin_ticket_progress_evidence(request, public_id)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.content), detail)
+        store.assert_not_called()
+        history.assert_called_once_with(
+            17, "internal_note", {"id": 3, "role": "admin", "label": "support"}, {"note": "Checked login"},
+        )
+
     def test_closing_ticket_stores_and_queues_selected_images(self):
         ticket = {
             "id": 17, "public_id": "KBC-000017", "learner_id": 44,
