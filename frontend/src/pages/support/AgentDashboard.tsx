@@ -99,6 +99,7 @@ import { SupportLayout } from "@/components/support/SupportLayout";
 import { StatusBadge } from "@/components/support/StatusBadge";
 import { TicketStatusEditor } from "@/components/support/TicketStatusEditor";
 import { TicketClosureDetailsDialog } from "@/components/support/TicketClosureDetailsDialog";
+import { getClosureEmailStatus } from "@/lib/closureEmail";
 import { CloseTicketDialog, type ClosureNotificationInput } from "@/components/support/CloseTicketDialog";
 import { closureEvidenceRequirement, meetsClosureEvidenceRequirement } from "@/lib/closureEvidence";
 import {
@@ -10077,7 +10078,11 @@ const AgentDashboard = () => {
                       <p className="py-6 text-center text-sm text-muted-foreground">No internal notes or evidence have been saved.</p>
                     )}
                     {ticket.status === "Closed" && (
-                      <div className="flex justify-end border-t pt-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+                        <div className="inline-flex items-center gap-2 text-sm font-medium">
+                          <Mail className="size-4 text-muted-foreground" aria-hidden="true" />
+                          {getClosureEmailStatus(history).label}
+                        </div>
                         <Button type="button" size="sm" variant="outline" onClick={() => {
                           setClosureDetailsTicketId(ticket.id);
                           closeAttachmentPopup();

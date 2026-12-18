@@ -26,7 +26,7 @@ it("shows the note and email choice recorded with the latest closure", async () 
 
   expect(await screen.findByText("Fixed the login problem")).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Reply to requester" })).toBeVisible();
-  expect(screen.getByText("Closure email queued")).toBeInTheDocument();
+  expect(screen.getByText("Closure email requested")).toBeInTheDocument();
   expect(screen.getByText("Your ticket is closed")).toBeInTheDocument();
   expect(screen.queryByText("Later follow-up note")).not.toBeInTheDocument();
   expect(loadTicket).toHaveBeenCalledWith("KBC-TEST");
@@ -84,8 +84,22 @@ it("shows an image attached to a closure email in the same quick view", async ()
   render(<TicketClosureDetailsDialog ticketId="KBC-TEST" onClose={vi.fn()} loadTicket={async () => emailedDetail} onViewActivity={vi.fn()} />);
 
   expect(await screen.findByRole("img", { name: "emailed-proof.png" })).toBeInTheDocument();
-  expect(screen.getByText("Closure email queued")).toBeInTheDocument();
+  expect(screen.getByText("Closure email requested")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Open full size" })).toHaveAttribute("href", "/emailed-proof.png");
+});
+
+it.each([
+  ["quick_ticket_closed_email_sent", "Closure email sent"],
+  ["quick_ticket_closed_email_failed", "Closure email failed"],
+])("reports the recorded result %s for the current closing email", async (eventType, label) => {
+  const history = detail.history.map((event) => event.eventType === "closure_email_requested"
+    ? { ...event, payload: { ...event.payload, closureEmailId: "current" } }
+    : event);
+  const delivery = { id: 12, eventType, actorLabel: "support_notification", payload: { closureEmailId: "current" }, createdAt: "2026-12-05T12:01:00Z" };
+  const priorDelivery = { ...delivery, id: 11, eventType: "quick_ticket_closed_email_sent", payload: { closureEmailId: "older" } };
+  render(<TicketClosureDetailsDialog ticketId="KBC-TEST" onClose={vi.fn()} onViewActivity={vi.fn()}
+    loadTicket={async () => ({ ...detail, history: [delivery, priorDelivery, ...history] })} />);
+  expect(await screen.findByText(label)).toBeInTheDocument();
 });
 
 it("pastes a screenshot and saves it with an evidence note on an already closed ticket", async () => {
@@ -116,7 +130,7 @@ it("pastes a screenshot and saves it with an evidence note on an already closed 
   expect(await screen.findByRole("img", { name: "new-proof.png" })).toBeInTheDocument();
   expect(screen.getByText("Verified the fix.")).toBeInTheDocument();
   expect(screen.getByText("Fixed the login problem")).toBeInTheDocument();
-  expect(screen.getByText("Closure email queued")).toBeInTheDocument();
+  expect(screen.getByText("Closure email requested")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Add evidence" })).toBeInTheDocument();
   expect(onAddEvidence).toHaveBeenCalledWith("KBC-TEST", [
     expect.objectContaining({ name: "Screenshot-1.png", size: image.size, type: "image/png" }),

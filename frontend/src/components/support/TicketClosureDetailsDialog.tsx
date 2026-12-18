@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ClosureEvidencePicker } from "@/components/support/ClosureEvidencePicker";
+import { getClosureEmailStatus } from "@/lib/closureEmail";
 
 interface ClosureHistoryItem {
   id: number;
@@ -58,16 +59,16 @@ function getClosureDetails(detail: ClosureTicketDetail) {
   const closeEvents = nearbyEvents.filter(matchesClosure);
   const noteEvent = closeEvents.find((item) => item.eventType === "internal_note");
   const reasonEvent = closeEvents.find((item) => item.eventType === "status_reason_changed");
-  const emailEvent = closeEvents.find((item) => item.eventType === "closure_email_requested" || item.eventType === "closure_email_skipped");
+  const email = getClosureEmailStatus(history);
 
   return {
     closedBy: textValue(detail.ticket.resolvedBy?.name) || textValue(closeEvent?.actorLabel) || "Unknown",
     closedAt: detail.ticket.closedAt || detail.ticket.resolvedBy?.resolvedAt || closeEvent?.createdAt || "",
     reason: textValue(reasonEvent?.payload.to) || detail.ticket.statusReason || "No reason recorded",
     note: textValue(noteEvent?.payload.note),
-    email: emailEvent?.eventType === "closure_email_requested" ? "Closure email queued" : emailEvent ? "No closure email requested" : "No closure email record",
-    emailSubject: emailEvent?.eventType === "closure_email_requested" ? textValue(emailEvent.payload.subject) : "",
-    emailMessage: emailEvent?.eventType === "closure_email_requested" ? textValue(emailEvent.payload.message) : "",
+    email: email.label,
+    emailSubject: textValue(email.request?.payload.subject),
+    emailMessage: textValue(email.request?.payload.message),
   };
 }
 

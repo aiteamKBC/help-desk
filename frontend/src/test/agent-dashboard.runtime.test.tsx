@@ -614,6 +614,7 @@ describe("AgentDashboard runtime", () => {
     expect(screen.queryByRole("heading", { name: "Ticket KBC-000001" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /View note and evidence for ticket KBC-000001/ }));
     fireEvent.mouseDown(await screen.findByRole("tab", { name: "Support" }), { button: 0 });
+    expect(screen.getByText("No closure email requested")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Closure details" }));
     expect(await screen.findByText("Issue resolved and verified")).toBeInTheDocument();
     expect(screen.getByText("No closure email requested")).toBeInTheDocument();
