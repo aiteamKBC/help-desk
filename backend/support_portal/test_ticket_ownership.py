@@ -125,52 +125,28 @@ class TicketOwnershipTests(SimpleTestCase):
         self.assertTrue(marker)
         return json.loads(values[prefix.count("%s")])
 
-    def server_case(self):
-        self.ticket.update(assigned_team="Ai Team", assigned_agent_id=9,
-                           metadata={"source": "lms_montage_server", "montage_owner_id": 9})
+    def test_montage_suggestion_does_not_change_who_can_resolve(self):
+        for operator in (9, 24):
+            with self.subTest(operator=operator):
+                self.cursor.reset_mock()
+                self.actor.update(id=operator)
+                self.ticket.update(assigned_team="Ai Team", assigned_agent_id=9, status="Open",
+                                   learner_id=None, metadata={"source": "lms_montage_server"})
+                self.update({"status": "Closed", "statusReason": "Closed via Agent",
+                             "note": "Repaired and confirmed protected playback."})
+                values = next(call.args[1] for call in self.cursor.execute.call_args_list if "UPDATE tickets" in call.args[0])
+                self.assertEqual(values[2], 9)
+                self.assertEqual(self.saved_metadata(values)["resolved_by"]["id"], operator)
 
-    def test_server_incident_denies_non_owner_even_for_superadmins(self):
-        self.server_case()
-        self.actor.update(id=8, role="superadmin")
+    def test_no_closure_mail_to_a_server(self):
+        self.ticket.update(assigned_team="Ai Team", learner_id=None, metadata={"source": "lms_montage_server"})
         with self.assertRaises(services.ApiError) as caught:
-            self.update({"status": "Closed", "note": "Repaired and checked protected playback."})
-        self.assertEqual(caught.exception.status_code, 403)
+            self.update({"status": "Closed", "note": "Repaired and verified all outputs.",
+                         "closureNotification": {"send": True, "message": "Done"}})
+        self.assertEqual(caught.exception.status_code, 400)
         self.cursor.execute.assert_not_called()
 
-    def test_server_incident_cannot_be_delegated_or_emailed(self):
-        self.server_case()
-        for payload in ({"assignedAgentId": 45}, {"assignedAgentId": None},
-                        {"assignedTeam": "Support Desk"}, {"claim": True},
-                        {"status": "Closed", "closureNotification": {"send": True, "message": "Done"}}):
-            with self.subTest(payload=payload), self.assertRaises(services.ApiError):
-                self.update(payload)
-        self.cursor.execute.assert_not_called()
-        self.assertFalse(services.assign_quick_ticket_to_agent(self.ticket, self.actor, datetime.now(timezone.utc)))
-        self.assertFalse(services.assign_ticket_to_agent(self.ticket, self.actor, datetime.now(timezone.utc)))
-
-    def test_server_incident_rechecks_account_and_snapshot(self):
-        self.server_case()
-        for change in ({"is_active": False}, {"account_scope": "requester"}):
-            with self.assertRaises(services.ApiError):
-                services.require_montage_owner({**self.actor, **change}, self.ticket)
-        for owner in (None, True, 8, "9"):
-            self.ticket["metadata"]["montage_owner_id"] = owner
-            with self.assertRaises(services.ApiError):
-                services.require_montage_owner(self.actor, self.ticket)
-
-    def test_server_incident_assigned_operator_can_resolve_without_a_learner(self):
-        self.server_case()
-        self.update({"status": "Closed", "statusReason": "Closed via Agent",
-                     "note": "Fixed the image and verified protected playback."})
-        values = next(call.args[1] for call in self.cursor.execute.call_args_list if "UPDATE tickets" in call.args[0])
-        self.assertEqual(values[2], 9)
-        self.assertEqual(self.saved_metadata(values)["resolved_by"]["id"], 9)
-
-    def test_transfer_requests_are_denied_even_if_the_operator_is_logged_in(self):
-        self.server_case()
-        with patch.object(services.transaction, "atomic", return_value=nullcontext()), \
-             patch.object(services, "run_query_one", return_value=self.ticket):
-            for action in (services.request_ticket_transfer, services.accept_ticket_transfer_request):
-                with self.assertRaises(services.ApiError) as caught:
-                    action("KBC-000017", {"actorUsername": "example.agent", "targetAgentId": 8, "reason": "transfer"})
-                self.assertEqual(caught.exception.status_code, 409)
+    def test_server_case_keeps_staff_permission_check(self):
+        self.ticket.update(assigned_team="Ai Team", learner_id=None, metadata={"source": "lms_montage_server"})
+        with self.assertRaises(services.ApiError):
+            services.require_actor_can_access_admin_ticket(None, self.ticket)

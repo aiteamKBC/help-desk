@@ -10518,21 +10518,6 @@ def actor_has_support_portal_login_access(actor: dict[str, Any] | None) -> bool:
     )
 
 
-def is_montage_incident(ticket: dict[str, Any]) -> bool:
-    return normalize_json_object(ticket.get("metadata")).get("source") == "lms_montage_server"
-
-
-def require_montage_owner(actor, ticket):
-    """A server incident has no learner and cannot be claimed or delegated."""
-    if not is_montage_incident(ticket):
-        return
-    owner = normalize_json_object(ticket["metadata"]).get("montage_owner_id")
-    if (not actor or actor.get("is_active") is not True or actor.get("account_scope") != "staff"
-            or type(owner) is not int or owner <= 0 or actor.get("id") != owner
-            or ticket.get("assigned_agent_id") != owner or ticket.get("assigned_team") != ASSIGNED_TEAM_AI_TEAM):
-        raise ApiError(403, "Only the designated operator can change this automated video ticket.")
-
-
 def actor_can_access_admin_ticket(actor: dict[str, Any] | None, ticket: dict[str, Any] | None) -> bool:
     if not isinstance(ticket, dict):
         return False
@@ -10968,7 +10953,7 @@ def serialize_ticket_summary(row: dict[str, Any]) -> dict[str, Any]:
     ticket_metadata = normalize_json_object(row.get("metadata"))
     conversation_metadata = normalize_json_object(row.get("conversation_metadata"))
     ai_team_request = get_ai_team_request(ticket_metadata)
-    requester_name = "LMS server (automatic)" if is_montage_incident(row) else row.get("learner_name") or ""
+    requester_name = "LMS server (automatic)" if ticket_metadata.get("source") == "lms_montage_server" else row.get("learner_name") or ""
     submitted_for_payload = normalize_json_object(ticket_metadata.get(SUBMITTED_FOR_LEARNER_METADATA_KEY))
     if not submitted_for_payload and row.get("submitted_for_learner_id"):
         submitted_for_payload = {
@@ -14364,8 +14349,6 @@ def assign_ticket_to_agent(ticket: dict[str, Any], agent: dict[str, Any], assign
         return False
 
     assigned_at_value = serialize_datetime_value(assigned_at)
-    if is_montage_incident(ticket):
-        return False
     ticket_metadata = normalize_json_object(ticket.get("metadata"))
     conversation_metadata = normalize_json_object(ticket.get("conversation_metadata"))
     assigned_team = derive_assigned_team(agent)
@@ -14484,8 +14467,6 @@ def assign_quick_ticket_to_agent(ticket: dict[str, Any], agent: dict[str, Any], 
         return False
 
     assigned_at_value = serialize_datetime_value(assigned_at)
-    if is_montage_incident(ticket):
-        return False
     ticket_metadata = normalize_json_object(ticket.get("metadata"))
     conversation_metadata = normalize_json_object(ticket.get("conversation_metadata"))
     assigned_team = derive_assigned_team(agent)
@@ -16056,7 +16037,6 @@ def remove_agent(account_id: int) -> None:
             FROM tickets t
             LEFT JOIN conversations c ON c.id = t.conversation_id
             WHERE t.assigned_agent_id = %s AND t.status <> 'Closed'
-              AND (t.metadata->>'source') IS DISTINCT FROM 'lms_montage_server'
             FOR UPDATE OF t
             """,
             [account_id],
@@ -18049,8 +18029,6 @@ def request_ticket_transfer(public_id: str, payload: dict[str, Any]) -> dict[str
 
         if not ticket:
             raise ApiError(404, "Ticket not found.")
-        if is_montage_incident(ticket):
-            raise ApiError(409, "Server video incidents have a fixed operator.")
         if not ticket.get("assigned_agent_id"):
             raise ApiError(409, "Only assigned tickets can be transferred.")
         if actor_username and sanitize_text(ticket.get("assigned_agent_username")).lower() != actor_username:
@@ -18165,8 +18143,6 @@ def accept_ticket_transfer_request(public_id: str, payload: dict[str, Any]) -> d
 
         if not ticket:
             raise ApiError(404, "Ticket not found.")
-        if is_montage_incident(ticket):
-            raise ApiError(409, "Server video incidents have a fixed operator.")
 
         pending_transfer_request = get_pending_transfer_request(ticket.get("metadata"))
         if not pending_transfer_request:
@@ -21432,17 +21408,15 @@ def update_admin_ticket(
         if closure_image_files and sanitize_text(ticket.get("status")) == "Closed":
             raise ApiError(409, "This ticket is already closed.")
 
+        apply_ticket_sla_policy(ticket)
+
         actor_row = fetch_actor_by_username(actor_username) if actor_username else None
         require_actor_can_access_admin_ticket(actor_row, ticket)
-        require_montage_owner(actor_row, ticket)
-        if is_montage_incident(ticket) and (
-            is_claim_request or has_escalation_agent_input or should_create_follow_up_ticket
-            or send_closure_email or requested_chat_state is not None
-            or (has_assigned_agent_input and parsed_assigned_agent_id != ticket["assigned_agent_id"])
-            or (requested_assigned_team is not None and requested_assigned_team != ASSIGNED_TEAM_AI_TEAM)
-        ):
-            raise ApiError(409, "This server ticket has a fixed operator and no learner conversation.")
-        apply_ticket_sla_policy(ticket)
+        # Assignment is an advisory hand-off. Keep normal staff permissions,
+        # evidence and resolver attribution. Server reports have no requester mailbox.
+        if normalize_json_object(ticket.get("metadata")).get("source") == "lms_montage_server":
+            if send_closure_email or should_create_follow_up_ticket:
+                raise ApiError(400, "Server reports have no learner. Close with an internal note or evidence.")
         if is_claim_request:
             if ticket.get("assigned_agent_id"):
                 raise ApiError(409, "This ticket has already been claimed.")
@@ -22078,7 +22052,7 @@ def update_admin_ticket_archive_state(public_id: str, payload: dict[str, Any]) -
     with transaction.atomic():
         ticket = run_query_one(
             """
-            SELECT id, public_id, technical_subcategory, assigned_team, metadata, is_archived, status, assigned_agent_id
+            SELECT id, public_id, technical_subcategory, assigned_team, metadata, is_archived
             FROM tickets
             WHERE public_id = %s
             LIMIT 1
@@ -22092,9 +22066,6 @@ def update_admin_ticket_archive_state(public_id: str, payload: dict[str, Any]) -
 
         actor_row = fetch_actor_by_username(actor_username) if actor_username else None
         require_actor_can_access_admin_ticket(actor_row, ticket)
-        if is_montage_incident(ticket) and (ticket.get("status") != "Closed" or not ticket.get("assigned_agent_id")):
-            raise ApiError(409, "Resolve the server incident before archiving it.")
-        require_montage_owner(actor_row, ticket)
         actor = (
             {
                 "id": actor_row["id"],
@@ -22245,7 +22216,7 @@ def delete_admin_ticket_permanently(public_id: str, payload: dict[str, Any]) -> 
             SELECT
               t.id,
               t.public_id,
-              t.technical_subcategory, t.status, t.assigned_agent_id,
+              t.technical_subcategory,
               t.assigned_team,
               t.metadata,
               t.is_archived,
@@ -22263,9 +22234,6 @@ def delete_admin_ticket_permanently(public_id: str, payload: dict[str, Any]) -> 
             raise ApiError(404, "Ticket not found.")
 
         require_actor_can_access_admin_ticket(actor_row, ticket)
-        if is_montage_incident(ticket) and (ticket.get("status") != "Closed" or not ticket.get("assigned_agent_id")):
-            raise ApiError(409, "Resolve the server incident before archiving it.")
-        require_montage_owner(actor_row, ticket)
 
         if not normalize_bool(ticket.get("is_archived")):
             raise ApiError(409, "Archive this ticket before deleting it permanently.")
