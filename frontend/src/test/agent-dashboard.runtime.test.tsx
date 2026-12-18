@@ -566,7 +566,7 @@ describe("AgentDashboard runtime", () => {
     expect(form.get("note")).toBe("Verified the first fix");
     expect(form.get("images")).toMatchObject({ name: "Screenshot-1.png", type: "image/png" });
     expect(screen.getByRole("button", { name: "Change status for KBC-000001" }).textContent).toBe(initialStatus);
-    fireEvent.click(await screen.findByRole("button", { name: /View work updates for KBC-000001.*1 work image.*Internal note/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /View note and evidence for ticket KBC-000001.*1 work image.*Internal note/ }));
     expect(await screen.findByText("Verified the first fix")).toBeInTheDocument();
     expect(screen.getByText("Progress evidence (1)")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^Screenshot-1\.png / }));
@@ -612,7 +612,8 @@ describe("AgentDashboard runtime", () => {
     }]));
     await waitFor(() => expect(screen.getByRole("button", { name: "Change status for KBC-000001" })).toHaveTextContent("Closed"));
     expect(screen.queryByRole("heading", { name: "Ticket KBC-000001" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "View closure details for KBC-000001" }));
+    fireEvent.click(screen.getByRole("button", { name: /View note and evidence for ticket KBC-000001/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Closure details" }));
     expect(await screen.findByText("Issue resolved and verified")).toBeInTheDocument();
     expect(screen.getByText("No closure email requested")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Ticket KBC-000001" })).not.toBeInTheDocument();
@@ -697,17 +698,17 @@ describe("AgentDashboard runtime", () => {
     expect(JSON.parse(String(submitted!.get("closureNotification")))).toEqual({ send: false, subject: "", message: "" });
     expect(submitted!.get("note")).toBe("");
     expect(draftRequested).toBe(false);
-    expect(await screen.findByRole("button", { name: "View evidence for KBC-000001" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: /View note and evidence for ticket KBC-000001.*Closure evidence/ })).toBeVisible();
   });
 
   it("identifies the evidence and email recorded for each closed ticket", async () => {
     const cases = [
-      { id: "KBC-000101", hasResolutionEvidence: false, hasResolutionEmail: false, label: "closure details" },
-      { id: "KBC-000102", hasResolutionEvidence: true, hasResolutionEmail: false, label: "evidence" },
-      { id: "KBC-000103", hasResolutionEvidence: false, hasResolutionEmail: true, label: "email reply" },
-      { id: "KBC-000104", hasResolutionEvidence: true, hasResolutionEmail: true, label: "evidence + email" },
+      { id: "KBC-000101", hasResolutionEvidence: false, hasResolutionEmail: false },
+      { id: "KBC-000102", hasResolutionEvidence: true, hasResolutionEmail: false },
+      { id: "KBC-000103", hasResolutionEvidence: false, hasResolutionEmail: true },
+      { id: "KBC-000104", hasResolutionEvidence: true, hasResolutionEmail: true, hasInternalNote: true },
     ];
-    const tickets = cases.map(({ label: _label, ...fields }) => ({
+    const tickets = cases.map((fields) => ({
       ...buildRuntimeTicketDetail("KBC-000001").ticket,
       ...fields,
       status: "Closed",
@@ -722,8 +723,14 @@ describe("AgentDashboard runtime", () => {
     }) as typeof fetch;
 
     render(<MemoryRouter initialEntries={["/admin"]}><AgentDashboard /></MemoryRouter>);
-    for (const { id, label } of cases) {
-      expect(await screen.findByRole("button", { name: `View ${label} for ${id}` })).toBeVisible();
+    for (const { id, hasResolutionEvidence, hasResolutionEmail, hasInternalNote } of cases) {
+      const trigger = await screen.findByRole("button", { name: `Change status for ${id}` });
+      expect(within(trigger.closest("td")!).getAllByRole("button")).toEqual([trigger]);
+      const attachments = await screen.findByRole("button", { name: new RegExp(`^View note and evidence for ticket ${id}`) });
+      const label = attachments.getAttribute("aria-label");
+      expect(label?.includes("Closure evidence")).toBe(hasResolutionEvidence);
+      expect(label?.includes("Closure email")).toBe(hasResolutionEmail);
+      expect(label?.includes("Internal note")).toBe(Boolean(hasInternalNote));
     }
   });
 

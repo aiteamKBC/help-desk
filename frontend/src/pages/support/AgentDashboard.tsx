@@ -7796,10 +7796,6 @@ const AgentDashboard = () => {
                                 disabled={!hasFullAdminAccess || Boolean(ticket.isArchived)}
                                 onSaveEvidence={async (images, note) => { await saveTicketEvidence(ticket.id, images, note, false); }}
                                 onConfirm={(status, note, closureNotification) => updateDashboardTicketStatus(ticket, status, note, closureNotification)} />
-                              <TicketWorkButton ticket={ticket} onOpen={() => void openAttachmentPopup(ticket)} />
-                              {ticket.status === "Closed" ? (
-                                <TicketResolutionButton ticket={ticket} onOpen={() => setClosureDetailsTicketId(ticket.id)} />
-                              ) : null}
                             </div>
                             <div className="mt-2 text-xs text-muted-foreground">
                               {getDisplayedTicketStatusReason(ticket)}
@@ -7813,10 +7809,6 @@ const AgentDashboard = () => {
                                   disabled={!hasFullAdminAccess || Boolean(ticket.isArchived)}
                                   onSaveEvidence={async (images, note) => { await saveTicketEvidence(ticket.id, images, note, false); }}
                                   onConfirm={(status, note, closureNotification) => updateDashboardTicketStatus(ticket, status, note, closureNotification)} />
-                                <TicketWorkButton ticket={ticket} onOpen={() => void openAttachmentPopup(ticket)} />
-                                {ticket.status === "Closed" ? (
-                                  <TicketResolutionButton ticket={ticket} onOpen={() => setClosureDetailsTicketId(ticket.id)} />
-                                ) : null}
                               </div>
                             </td>
                             <td className={cn(dashboardCellClassName, "text-muted-foreground")}>{getDisplayedTicketStatusReason(ticket)}</td>
@@ -7891,22 +7883,7 @@ const AgentDashboard = () => {
                           </div>
                         </td>
                         <td className={dashboardCellClassName} onClick={(event) => event.stopPropagation()}>
-                          <button
-                            type="button"
-                            onClick={() => void openAttachmentPopup(ticket)}
-                            title="View the ticket note and evidence"
-                            aria-label={`View note and evidence for ticket ${ticket.id}`}
-                            className={cn(
-                              "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
-                              ticket.evidenceCount > 0
-                                ? "border-primary/30 bg-primary/5 text-primary hover:bg-primary/10"
-                                : "border-input bg-background text-muted-foreground hover:bg-secondary/40",
-                              useCompactDashboardTable && "w-full justify-center",
-                            )}
-                          >
-                            <Paperclip className="h-3.5 w-3.5" />
-                            <span>{ticket.evidenceCount > 0 ? ticket.evidenceCount : "View"}</span>
-                          </button>
+                          <TicketAttachmentButton ticket={ticket} onOpen={() => void openAttachmentPopup(ticket)} />
                         </td>
                         <td className={dashboardCellClassName} onClick={(event) => event.stopPropagation()}>
                           <div className={cn("flex items-center justify-end gap-2", useCompactDashboardTable && "flex-col items-stretch")}>
@@ -10041,6 +10018,17 @@ const AgentDashboard = () => {
               Support updates, requester attachments, and closure evidence.
             </DialogDescription>
           </DialogHeader>
+
+          {attachmentPopupTicket?.status === "Closed" ? (
+            <div>
+              <Button type="button" size="sm" variant="outline" onClick={() => {
+                setClosureDetailsTicketId(attachmentPopupTicket.id);
+                closeAttachmentPopup();
+              }}>
+                Closure details
+              </Button>
+            </div>
+          ) : null}
 
           {attachmentPopupLoading ? (
             <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
@@ -18460,49 +18448,37 @@ function filterDashboardTicketsByAssignee(
   );
 }
 
-function TicketWorkButton({ ticket, onOpen }: { ticket: TicketSummary; onOpen: () => void }) {
+function TicketAttachmentButton({ ticket, onOpen }: { ticket: TicketSummary; onOpen: () => void }) {
   const imageCount = ticket.progressImageCount ?? 0;
-  if (!imageCount && !ticket.hasInternalNote) return null;
-
-  const imagesLabel = imageCount ? `${imageCount} work ${imageCount === 1 ? "image" : "images"}` : "";
-  const label = [imagesLabel, ticket.hasInternalNote ? "Internal note" : ""].filter(Boolean).join(" · ");
-  const Icon = imageCount ? ImageIcon : FileText;
+  const items = [
+    ticket.evidenceCount > 0 ? `${ticket.evidenceCount} attachments` : "",
+    imageCount ? `${imageCount} work ${imageCount === 1 ? "image" : "images"}` : "",
+    ticket.hasInternalNote ? "Internal note" : "",
+    ticket.hasResolutionEvidence ? "Closure evidence" : "",
+    ticket.hasResolutionEmail ? "Closure email" : "",
+  ].filter(Boolean);
+  const summary = items.join(" · ");
   return (
-    <Button type="button" size="sm" variant="outline"
-      className="h-auto min-h-7 gap-1.5 whitespace-normal rounded-lg border-primary/30 bg-primary/10 px-2 py-1 text-left text-[11px] font-semibold text-primary hover:bg-primary/15"
-      aria-label={`View work updates for ${ticket.id}: ${label}`}
-      onClick={(event) => { event.stopPropagation(); onOpen(); }}
-      onKeyDown={(event) => event.stopPropagation()}>
-      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      {label}
-    </Button>
-  );
-}
-
-function TicketResolutionButton({ ticket, onOpen }: { ticket: TicketSummary; onOpen: () => void }) {
-  const { hasResolutionEvidence, hasResolutionEmail } = ticket;
-  const hasContent = hasResolutionEvidence || hasResolutionEmail;
-  const Icon = hasResolutionEvidence ? ImageIcon : hasResolutionEmail ? Mail : FileText;
-  let label = "Closure details";
-  if (hasResolutionEvidence) label = hasResolutionEmail ? "Evidence + email" : "Evidence";
-  else if (hasResolutionEmail) label = "Email reply";
-
-  return (
-    <Button
-      type="button"
-      size="sm"
-      variant="outline"
-      className={cn(
-        "h-auto min-h-8 max-w-full gap-1.5 whitespace-normal rounded-lg px-2.5 py-1 text-left text-[11px] font-semibold",
-        hasContent ? "border-primary/30 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary" : "text-muted-foreground",
-      )}
-      aria-label={`View ${label.toLowerCase()} for ${ticket.id}`}
-      onClick={(event) => { event.stopPropagation(); onOpen(); }}
+    <button type="button"
+      className="inline-flex h-8 items-center gap-2 whitespace-nowrap rounded-md border border-input bg-background px-2.5 text-xs tabular-nums text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      title={summary || "View note and evidence"}
+      aria-label={`View note and evidence for ticket ${ticket.id}${summary ? `, ${summary}` : ""}`}
+      onClick={onOpen}
       onKeyDown={(event) => event.stopPropagation()}
     >
-      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      {label}
-    </Button>
+      <span className="inline-flex items-center gap-1" aria-hidden="true">
+        <Paperclip className="size-3.5" />
+        {ticket.evidenceCount > 0 ? ticket.evidenceCount : null}
+      </span>
+      {imageCount || ticket.hasResolutionEvidence ? (
+        <span className="inline-flex items-center gap-1 text-primary" aria-hidden="true">
+          <ImageIcon className="size-3.5" />
+          {imageCount || null}
+        </span>
+      ) : null}
+      {ticket.hasInternalNote ? <FileText className="size-3.5 text-primary" aria-hidden="true" /> : null}
+      {ticket.hasResolutionEmail ? <Mail className="size-3.5" aria-hidden="true" /> : null}
+    </button>
   );
 }
 
