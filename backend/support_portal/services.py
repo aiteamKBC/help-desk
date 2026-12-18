@@ -10816,7 +10816,10 @@ def derive_legacy_ticket_state(row: dict[str, Any], *, chat_state: str | None = 
         dashboard_bucket = "support"
 
     queue_scope = ticket_routing_policy["key"]
-    can_show_conversation = not (is_coverage or is_quick)
+    # Server incidents have neither a learner nor a chat. Keep these flags
+    # across claims, progress notes, closure and reopening.
+    is_montage_report = ticket_metadata.get("source") == "lms_montage_server" and row.get("learner_id") is None
+    can_show_conversation = not (is_coverage or is_quick or is_montage_report)
     can_receive_chat = (
         can_show_conversation
         and normalized_status == "Open"
