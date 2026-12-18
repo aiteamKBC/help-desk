@@ -58,7 +58,7 @@ class TicketOwnershipTests(SimpleTestCase):
         _, history = self.update({"claim": True})
         values = next(call.args[1] for call in self.cursor.execute.call_args_list if "UPDATE tickets" in call.args[0])
         self.assertEqual(values[2], 9)
-        ownership = json.loads(values[5])["assigned_agent_record"]
+        ownership = self.saved_metadata(values)["assigned_agent_record"]
         self.assertEqual(ownership["email"], "example.agent@example.com")
         self.assertEqual(ownership["assignmentSource"], "claim")
         self.assertTrue(ownership["assignedAt"])
@@ -88,9 +88,9 @@ class TicketOwnershipTests(SimpleTestCase):
         self.ticket["assigned_agent_id"] = 4
         self.ticket["assigned_agent_name"] = "Khaled"
         self.ticket["metadata"] = {"assigned_agent_record": {"id": 4, "email": "khaled@example.com", "assignedAt": "2026-11-06T10:00:00Z"}}
-        self.update({"status": "Closed", "statusReason": "Closed via Agent", "note": "Resolved"})
+        self.update({"status": "Closed", "statusReason": "Closed via Agent", "note": "Resolved and verified by the operator."})
         values = next(call.args[1] for call in self.cursor.execute.call_args_list if "UPDATE tickets" in call.args[0])
-        metadata = json.loads(values[5])
+        metadata = self.saved_metadata(values)
         self.assertEqual(values[2], 4)
         self.assertEqual(metadata["assigned_agent_record"]["id"], 4)
         self.assertEqual(metadata["resolved_by"]["id"], 9)
@@ -105,7 +105,7 @@ class TicketOwnershipTests(SimpleTestCase):
             _, history = self.update({"assignedTeam": "Ai Team", "note": "Moved to Ai Team"})
         values = next(call.args[1] for call in self.cursor.execute.call_args_list if "UPDATE tickets" in call.args[0])
         self.assertIsNone(values[2])
-        self.assertNotIn("assigned_agent_record", json.loads(values[5]))
+        self.assertNotIn("assigned_agent_record", self.saved_metadata(values))
         self.assertIn("team_transferred", [call.args[1] for call in history.call_args_list])
 
     def test_reopening_clears_resolver_but_keeps_owner(self):
@@ -114,6 +114,39 @@ class TicketOwnershipTests(SimpleTestCase):
         self.ticket["metadata"] = {"resolved_by": {"id": 9}, "assigned_agent_record": {"id": 4}}
         self.update({"status": "Open", "note": "Needs further review"})
         values = next(call.args[1] for call in self.cursor.execute.call_args_list if "UPDATE tickets" in call.args[0])
-        metadata = json.loads(values[5])
+        metadata = self.saved_metadata(values)
         self.assertNotIn("resolved_by", metadata)
         self.assertEqual(metadata["assigned_agent_record"]["id"], 4)
+
+    def saved_metadata(self, values):
+        # The UPDATE now increments evidence_count before writing metadata.
+        sql = next(call.args[0] for call in self.cursor.execute.call_args_list if "UPDATE tickets" in call.args[0])
+        prefix, marker, _ = sql.partition("metadata = %s::jsonb")
+        self.assertTrue(marker)
+        return json.loads(values[prefix.count("%s")])
+
+    def test_montage_suggestion_does_not_change_who_can_resolve(self):
+        for operator in (9, 24):
+            with self.subTest(operator=operator):
+                self.cursor.reset_mock()
+                self.actor.update(id=operator)
+                self.ticket.update(assigned_team="Ai Team", assigned_agent_id=9, status="Open",
+                                   learner_id=None, metadata={"source": "lms_montage_server"})
+                self.update({"status": "Closed", "statusReason": "Closed via Agent",
+                             "note": "Repaired and confirmed protected playback."})
+                values = next(call.args[1] for call in self.cursor.execute.call_args_list if "UPDATE tickets" in call.args[0])
+                self.assertEqual(values[2], 9)
+                self.assertEqual(self.saved_metadata(values)["resolved_by"]["id"], operator)
+
+    def test_no_closure_mail_to_a_server(self):
+        self.ticket.update(assigned_team="Ai Team", learner_id=None, metadata={"source": "lms_montage_server"})
+        with self.assertRaises(services.ApiError) as caught:
+            self.update({"status": "Closed", "note": "Repaired and verified all outputs.",
+                         "closureNotification": {"send": True, "message": "Done"}})
+        self.assertEqual(caught.exception.status_code, 400)
+        self.cursor.execute.assert_not_called()
+
+    def test_server_case_keeps_staff_permission_check(self):
+        self.ticket.update(assigned_team="Ai Team", learner_id=None, metadata={"source": "lms_montage_server"})
+        with self.assertRaises(services.ApiError):
+            services.require_actor_can_access_admin_ticket(None, self.ticket)

@@ -10955,7 +10955,7 @@ def serialize_ticket_summary(row: dict[str, Any]) -> dict[str, Any]:
     ticket_metadata = normalize_json_object(row.get("metadata"))
     conversation_metadata = normalize_json_object(row.get("conversation_metadata"))
     ai_team_request = get_ai_team_request(ticket_metadata)
-    requester_name = row.get("learner_name") or ""
+    requester_name = "LMS server (automatic)" if ticket_metadata.get("source") == "lms_montage_server" else row.get("learner_name") or ""
     submitted_for_payload = normalize_json_object(ticket_metadata.get(SUBMITTED_FOR_LEARNER_METADATA_KEY))
     if not submitted_for_payload and row.get("submitted_for_learner_id"):
         submitted_for_payload = {
@@ -14840,7 +14840,7 @@ def fetch_admin_ticket_detail(public_id: str) -> dict[str, Any] | None:
         + """,
           t.closed_at
         FROM tickets t
-        JOIN learners l
+        LEFT JOIN learners l
           ON l.id = t.learner_id
         LEFT JOIN learners submitted_for
           ON submitted_for.id = t.submitted_for_learner_id
@@ -14858,6 +14858,7 @@ def fetch_admin_ticket_detail(public_id: str) -> dict[str, Any] | None:
         LEFT JOIN support_accounts archived_by
           ON archived_by.id = t.archived_by_id
         WHERE t.public_id = %s
+          AND (l.id IS NOT NULL OR (t.learner_id IS NULL AND t.metadata->>'source' = 'lms_montage_server'))
         LIMIT 1
         """,
         [public_id],
@@ -16699,7 +16700,7 @@ EXISTS (
 def get_admin_ticket_sql_from_clause() -> str:
     return f"""
         FROM tickets t
-        JOIN learners l
+        LEFT JOIN learners l
           ON l.id = t.learner_id
         LEFT JOIN learners submitted_for
           ON submitted_for.id = t.submitted_for_learner_id
@@ -17061,7 +17062,9 @@ def build_admin_ticket_sql_prefilter(
     if not isinstance(params, dict):
         params = {}
 
-    where_clauses: list[str] = []
+    where_clauses: list[str] = [
+        "(l.id IS NOT NULL OR (t.learner_id IS NULL AND t.metadata->>'source' = 'lms_montage_server'))"
+    ]
     query_params: list[Any] = []
 
     created_from = coerce_datetime(params.get("createdFrom"))
@@ -21385,13 +21388,14 @@ def update_admin_ticket(
               a.full_name AS assigned_agent_name,
               a.email AS assigned_agent_email
             FROM tickets t
-            JOIN learners l
+            LEFT JOIN learners l
               ON l.id = t.learner_id
             LEFT JOIN support_accounts a
               ON a.id = t.assigned_agent_id
             LEFT JOIN conversations c
               ON c.id = t.conversation_id
             WHERE t.public_id = %s
+          AND (l.id IS NOT NULL OR (t.learner_id IS NULL AND t.metadata->>'source' = 'lms_montage_server'))
             LIMIT 1
             FOR UPDATE OF t
             """,
@@ -21410,6 +21414,11 @@ def update_admin_ticket(
 
         actor_row = fetch_actor_by_username(actor_username) if actor_username else None
         require_actor_can_access_admin_ticket(actor_row, ticket)
+        # Assignment is an advisory hand-off. Keep normal staff permissions,
+        # evidence and resolver attribution. Server reports have no requester mailbox.
+        if normalize_json_object(ticket.get("metadata")).get("source") == "lms_montage_server":
+            if send_closure_email or should_create_follow_up_ticket:
+                raise ApiError(400, "Server reports have no learner. Close with an internal note or evidence.")
         if is_claim_request:
             if ticket.get("assigned_agent_id"):
                 raise ApiError(409, "This ticket has already been claimed.")
