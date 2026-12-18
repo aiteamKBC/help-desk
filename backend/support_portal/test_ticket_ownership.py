@@ -58,7 +58,7 @@ class TicketOwnershipTests(SimpleTestCase):
         _, history = self.update({"claim": True})
         values = next(call.args[1] for call in self.cursor.execute.call_args_list if "UPDATE tickets" in call.args[0])
         self.assertEqual(values[2], 9)
-        ownership = json.loads(values[5])["assigned_agent_record"]
+        ownership = self.saved_metadata(values)["assigned_agent_record"]
         self.assertEqual(ownership["email"], "example.agent@example.com")
         self.assertEqual(ownership["assignmentSource"], "claim")
         self.assertTrue(ownership["assignedAt"])
@@ -88,9 +88,9 @@ class TicketOwnershipTests(SimpleTestCase):
         self.ticket["assigned_agent_id"] = 4
         self.ticket["assigned_agent_name"] = "Khaled"
         self.ticket["metadata"] = {"assigned_agent_record": {"id": 4, "email": "khaled@example.com", "assignedAt": "2026-11-06T10:00:00Z"}}
-        self.update({"status": "Closed", "statusReason": "Closed via Agent", "note": "Resolved"})
+        self.update({"status": "Closed", "statusReason": "Closed via Agent", "note": "Resolved and verified by the operator."})
         values = next(call.args[1] for call in self.cursor.execute.call_args_list if "UPDATE tickets" in call.args[0])
-        metadata = json.loads(values[5])
+        metadata = self.saved_metadata(values)
         self.assertEqual(values[2], 4)
         self.assertEqual(metadata["assigned_agent_record"]["id"], 4)
         self.assertEqual(metadata["resolved_by"]["id"], 9)
@@ -105,7 +105,7 @@ class TicketOwnershipTests(SimpleTestCase):
             _, history = self.update({"assignedTeam": "Ai Team", "note": "Moved to Ai Team"})
         values = next(call.args[1] for call in self.cursor.execute.call_args_list if "UPDATE tickets" in call.args[0])
         self.assertIsNone(values[2])
-        self.assertNotIn("assigned_agent_record", json.loads(values[5]))
+        self.assertNotIn("assigned_agent_record", self.saved_metadata(values))
         self.assertIn("team_transferred", [call.args[1] for call in history.call_args_list])
 
     def test_reopening_clears_resolver_but_keeps_owner(self):
@@ -114,6 +114,63 @@ class TicketOwnershipTests(SimpleTestCase):
         self.ticket["metadata"] = {"resolved_by": {"id": 9}, "assigned_agent_record": {"id": 4}}
         self.update({"status": "Open", "note": "Needs further review"})
         values = next(call.args[1] for call in self.cursor.execute.call_args_list if "UPDATE tickets" in call.args[0])
-        metadata = json.loads(values[5])
+        metadata = self.saved_metadata(values)
         self.assertNotIn("resolved_by", metadata)
         self.assertEqual(metadata["assigned_agent_record"]["id"], 4)
+
+    def saved_metadata(self, values):
+        # The UPDATE now increments evidence_count before writing metadata.
+        sql = next(call.args[0] for call in self.cursor.execute.call_args_list if "UPDATE tickets" in call.args[0])
+        prefix, marker, _ = sql.partition("metadata = %s::jsonb")
+        self.assertTrue(marker)
+        return json.loads(values[prefix.count("%s")])
+
+    def server_case(self):
+        self.ticket.update(assigned_team="Ai Team", assigned_agent_id=9,
+                           metadata={"source": "lms_montage_server", "montage_owner_id": 9})
+
+    def test_server_incident_denies_non_owner_even_for_superadmins(self):
+        self.server_case()
+        self.actor.update(id=8, role="superadmin")
+        with self.assertRaises(services.ApiError) as caught:
+            self.update({"status": "Closed", "note": "Repaired and checked protected playback."})
+        self.assertEqual(caught.exception.status_code, 403)
+        self.cursor.execute.assert_not_called()
+
+    def test_server_incident_cannot_be_delegated_or_emailed(self):
+        self.server_case()
+        for payload in ({"assignedAgentId": 45}, {"assignedAgentId": None},
+                        {"assignedTeam": "Support Desk"}, {"claim": True},
+                        {"status": "Closed", "closureNotification": {"send": True, "message": "Done"}}):
+            with self.subTest(payload=payload), self.assertRaises(services.ApiError):
+                self.update(payload)
+        self.cursor.execute.assert_not_called()
+        self.assertFalse(services.assign_quick_ticket_to_agent(self.ticket, self.actor, datetime.now(timezone.utc)))
+        self.assertFalse(services.assign_ticket_to_agent(self.ticket, self.actor, datetime.now(timezone.utc)))
+
+    def test_server_incident_rechecks_account_and_snapshot(self):
+        self.server_case()
+        for change in ({"is_active": False}, {"account_scope": "requester"}):
+            with self.assertRaises(services.ApiError):
+                services.require_montage_owner({**self.actor, **change}, self.ticket)
+        for owner in (None, True, 8, "9"):
+            self.ticket["metadata"]["montage_owner_id"] = owner
+            with self.assertRaises(services.ApiError):
+                services.require_montage_owner(self.actor, self.ticket)
+
+    def test_server_incident_assigned_operator_can_resolve_without_a_learner(self):
+        self.server_case()
+        self.update({"status": "Closed", "statusReason": "Closed via Agent",
+                     "note": "Fixed the image and verified protected playback."})
+        values = next(call.args[1] for call in self.cursor.execute.call_args_list if "UPDATE tickets" in call.args[0])
+        self.assertEqual(values[2], 9)
+        self.assertEqual(self.saved_metadata(values)["resolved_by"]["id"], 9)
+
+    def test_transfer_requests_are_denied_even_if_the_operator_is_logged_in(self):
+        self.server_case()
+        with patch.object(services.transaction, "atomic", return_value=nullcontext()), \
+             patch.object(services, "run_query_one", return_value=self.ticket):
+            for action in (services.request_ticket_transfer, services.accept_ticket_transfer_request):
+                with self.assertRaises(services.ApiError) as caught:
+                    action("KBC-000017", {"actorUsername": "example.agent", "targetAgentId": 8, "reason": "transfer"})
+                self.assertEqual(caught.exception.status_code, 409)
