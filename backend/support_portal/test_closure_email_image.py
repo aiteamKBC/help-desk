@@ -14,15 +14,23 @@ from support_portal import graph_mail, services, views
 
 class ClosureEmailImageTests(SimpleTestCase):
     def test_post_closure_evidence_appends_images_and_counts_without_changing_status(self):
+        self.assert_evidence_upload("Closed", "closure", "closureImages", views.admin_ticket_closure_evidence)
+
+    def test_post_progress_evidence_appends_internal_images_without_changing_status(self):
+        for status in ("Open", "Pending"):
+            with self.subTest(status=status):
+                self.assert_evidence_upload(status, "progress", "images", views.admin_ticket_progress_evidence)
+
+    def assert_evidence_upload(self, status, evidence_type, file_field, handler):
         public_id = "KBC-000017"
         actor = {"id": 3, "role": "admin", "username": "support"}
-        ticket = {"id": 17, "public_id": public_id, "status": "Closed", "is_archived": False}
+        ticket = {"id": 17, "public_id": public_id, "status": status, "is_archived": False}
         image = SimpleUploadedFile("proof.png", b"\x89PNG\r\n\x1a\nimage", content_type="image/png")
         stored = {"name": "proof.png", "storageKey": f"{public_id}/proof.png"}
-        detail = {"ticket": {"id": public_id, "status": "Closed", "evidenceCount": 2}}
+        detail = {"ticket": {"id": public_id, "status": status, "evidenceCount": 2}}
         request = RequestFactory().post(
-            f"/api/admin/tickets/{public_id}/closure-evidence",
-            {"note": " Verified the fix ", "closureImages": [image]},
+            f"/api/admin/tickets/{public_id}/{evidence_type}-evidence",
+            {"note": " Verified the fix ", file_field: [image]},
         )
         cursor = MagicMock()
         with (
@@ -37,18 +45,18 @@ class ClosureEmailImageTests(SimpleTestCase):
             patch.object(services, "connection") as connection,
         ):
             connection.cursor.return_value.__enter__.return_value = cursor
-            response = views.admin_ticket_closure_evidence(request, public_id)
+            response = handler(request, public_id)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(json.loads(response.content), detail)
         authorize.assert_called_once_with(actor, ticket)
         insert.assert_called_once_with(17, public_id, [stored], metadata_overrides={
-            "source": "closure_evidence", "sentWithEmail": False, "note": "Verified the fix",
+            "source": f"{evidence_type}_evidence", "sentWithEmail": False, "note": "Verified the fix",
         })
         cursor.execute.assert_called_once_with(
             "UPDATE tickets SET evidence_count = COALESCE(evidence_count, 0) + %s WHERE id = %s", [1, 17],
         )
-        self.assertEqual(history.call_args.args[1], "closure_evidence_added")
+        self.assertEqual(history.call_args.args[1], f"{evidence_type}_evidence_added")
         self.assertEqual(history.call_args.args[3]["note"], "Verified the fix")
 
     def test_post_closure_evidence_checks_current_status_before_uploading(self):
@@ -62,6 +70,15 @@ class ClosureEmailImageTests(SimpleTestCase):
             with self.assertRaisesMessage(services.ApiError, "This ticket is no longer closed."):
                 services.add_closed_ticket_evidence("KBC-000017", {}, [image], "")
         store.assert_not_called()
+
+    def test_progress_evidence_is_excluded_from_public_attachment_links(self):
+        evidence = {"metadata": {"source": "progress_evidence"}}
+        self.assertFalse(services.is_public_coverage_attachment_allowed({
+            **evidence, "technicalSubcategory": "Coverage",
+        }))
+        self.assertFalse(services.is_public_support_notification_attachment_allowed({
+            **evidence, "technicalSubcategory": services.TECHNICAL_SUBCATEGORY_AI_TEAM,
+        }))
 
     def test_closing_ticket_stores_and_queues_selected_images(self):
         ticket = {
@@ -154,7 +171,7 @@ class ClosureEmailImageTests(SimpleTestCase):
         ):
             result = services.update_admin_ticket(
                 "KBC-000017",
-                {"status": "Closed", "note": "Resolved", "closureNotification": {"send": False}},
+                {"status": "Closed", "closureNotification": {"send": False}},
                 closure_images=[image, second_image],
             )
 

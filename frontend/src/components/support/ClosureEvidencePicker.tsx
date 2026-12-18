@@ -35,13 +35,14 @@ function EvidenceThumbnail({ file, disabled, onPreview }: {
   );
 }
 
-export function ClosureEvidencePicker({ files, onChange, label, disabled, focusOnMount, children }: {
+export function ClosureEvidencePicker({ files, onChange, label, disabled, focusOnMount, children, dropZoneLabel = "Closure image drop zone" }: {
   files: File[];
   onChange: (files: File[]) => void;
   label: string;
   disabled: boolean;
   focusOnMount?: boolean;
   children?: ReactNode;
+  dropZoneLabel?: string;
 }) {
   const id = useId();
   const picker = useRef<HTMLDivElement>(null);
@@ -103,7 +104,7 @@ export function ClosureEvidencePicker({ files, onChange, label, disabled, focusO
           addFiles(Array.from(event.target.files || []));
           event.target.value = "";
         }} />
-      <div ref={dropZone} role="group" aria-label="Closure image drop zone" aria-describedby={`${id}-help`}
+      <div ref={dropZone} role="group" aria-label={dropZoneLabel} aria-describedby={`${id}-help`}
         tabIndex={0} onDragOver={(event) => {
           event.preventDefault();
           if (!disabled) setDragging(true);

@@ -292,6 +292,7 @@ SUPPORT_NOTIFICATION_ATTACHMENT_DEFAULT_MAX_TOTAL_BYTES = 18 * 1024 * 1024
 CLOSURE_EMAIL_IMAGE_MAX_BYTES = 3 * 1024 * 1024
 CLOSURE_IMAGE_MAX_FILES = 5
 CLOSURE_IMAGE_MAX_TOTAL_BYTES = 10 * 1024 * 1024
+MIN_CLOSURE_NOTE_LENGTH = 20
 SUPPORT_NOTIFICATION_HISTORY_EVENTS = {
     SUPPORT_NOTIFICATION_EVENT_LEARNER_CREATED: ("submitted_for_learner_created_email_sent", "submitted_for_learner_created_email_failed"),
     SUPPORT_NOTIFICATION_EVENT_LEARNER_CLOSED: ("submitted_for_learner_closed_email_sent", "submitted_for_learner_closed_email_failed"),
@@ -981,11 +982,13 @@ def get_admin_ticket_attachment_file(
 
 
 def is_public_coverage_attachment_allowed(attachment: dict[str, Any]) -> bool:
+    metadata = normalize_json_object(attachment.get("metadata"))
+    source = sanitize_text(metadata.get("source"))
+    if source == "progress_evidence":
+        return False
     if sanitize_text(attachment.get("technicalSubcategory")) == "Coverage":
         return True
 
-    metadata = normalize_json_object(attachment.get("metadata"))
-    source = sanitize_text(metadata.get("source"))
     return source.startswith("coverage_")
 
 
@@ -1011,6 +1014,8 @@ def get_public_coverage_attachment_file(public_id: str, attachment_id: int, toke
 
 
 def is_public_support_notification_attachment_allowed(attachment: dict[str, Any]) -> bool:
+    if normalize_json_object(attachment.get("metadata")).get("source") == "progress_evidence":
+        return False
     technical_subcategory = sanitize_text(attachment.get("technicalSubcategory"))
     assigned_team = get_effective_assigned_team(attachment.get("assignedTeam"))
     return (
@@ -5410,7 +5415,7 @@ def list_ticket_evidence_webhook_files(ticket_id: Any) -> list[dict[str, Any]]:
         for row in rows
         if sanitize_text(row.get("storage_url"))
         and sanitize_text(normalize_json_object(row.get("metadata")).get("source")).lower()
-        not in {"closure_evidence", "closure_email"}
+        not in {"closure_evidence", "closure_email", "progress_evidence"}
     ]
 
 
@@ -17616,11 +17621,21 @@ def get_admin_ticket_detail_response(public_id: str, actor: dict[str, Any] | Non
 def add_closed_ticket_evidence(
     public_id: str, actor: dict[str, Any], images: list[Any], note: str,
 ) -> dict[str, Any]:
+    return add_ticket_evidence(public_id, actor, images, note, for_closure=True)
+
+
+def add_ticket_evidence(
+    public_id: str, actor: dict[str, Any], images: list[Any], note: str, *, for_closure: bool = False,
+) -> dict[str, Any]:
+    if not for_closure and not actor_has_admin_dashboard_access(actor):
+        raise ApiError(403, "You do not have permission to add progress evidence.")
+    source = "closure_evidence" if for_closure else "progress_evidence"
+    evidence_label = "closure evidence" if for_closure else "progress evidence"
     note = sanitize_text(note)
     if not images:
-        raise ApiError(400, "Choose at least one closure evidence image.")
+        raise ApiError(400, f"Choose at least one {evidence_label} image.")
     if len(note) > 5000:
-        raise ApiError(400, "The closure evidence note is too long.")
+        raise ApiError(400, f"The {evidence_label} note is too long.")
     validate_closure_evidence_images(images)
 
     stored_images: list[dict[str, Any]] = []
@@ -17640,13 +17655,15 @@ def add_closed_ticket_evidence(
             require_actor_can_access_admin_ticket(actor, ticket)
             if normalize_bool(ticket.get("is_archived")):
                 raise ApiError(409, "Restore this ticket before editing it.")
-            if ticket["status"] != "Closed":
+            if for_closure and ticket["status"] != "Closed":
                 raise ApiError(409, "This ticket is no longer closed.")
+            if not for_closure and ticket["status"] not in {"Open", "Pending"}:
+                raise ApiError(409, "This ticket is no longer open or pending.")
 
             stored_images = store_uploaded_ticket_attachments(public_id, images)
             attachments = insert_ticket_attachment_rows(
                 ticket["id"], public_id, stored_images,
-                metadata_overrides={"source": "closure_evidence", "sentWithEmail": False, "note": note},
+                metadata_overrides={"source": source, "sentWithEmail": False, "note": note},
             )
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -17656,7 +17673,7 @@ def add_closed_ticket_evidence(
             history_actor = {"id": actor["id"], "role": actor["role"], "label": actor.get("full_name") or actor["username"]}
             for attachment in attachments:
                 insert_history_event(
-                    ticket["id"], "closure_evidence_added", history_actor,
+                    ticket["id"], f"{source}_added", history_actor,
                     {"attachmentId": attachment["attachmentId"], "name": attachment["name"], "sentWithEmail": False, "note": note},
                 )
             detail = fetch_admin_ticket_detail(public_id)
@@ -21400,8 +21417,15 @@ def update_admin_ticket(
                 "Coverage tutor status reasons are managed by the tutor workflow only.",
             )
 
-        if requested_status is not None and requested_status != ticket["status"] and not note:
-            raise ApiError(400, "Add an internal note before changing the ticket status.")
+        if requested_status is not None and requested_status != ticket["status"]:
+            if requested_status == "Closed":
+                if not closure_image_files and len(" ".join(note.split())) < MIN_CLOSURE_NOTE_LENGTH:
+                    raise ApiError(
+                        400,
+                        f"Attach a closure evidence image or write an internal note of at least {MIN_CLOSURE_NOTE_LENGTH} characters.",
+                    )
+            elif not note:
+                raise ApiError(400, "Add an internal note before changing the ticket status.")
 
         current_assigned_agent_id = int(ticket["assigned_agent_id"]) if ticket.get("assigned_agent_id") else None
         current_assigned_team = get_effective_assigned_team(ticket.get("assigned_team"))

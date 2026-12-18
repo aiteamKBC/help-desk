@@ -100,6 +100,7 @@ import { StatusBadge } from "@/components/support/StatusBadge";
 import { TicketStatusEditor } from "@/components/support/TicketStatusEditor";
 import { TicketClosureDetailsDialog } from "@/components/support/TicketClosureDetailsDialog";
 import { CloseTicketDialog, type ClosureNotificationInput } from "@/components/support/CloseTicketDialog";
+import { closureEvidenceRequirement, meetsClosureEvidenceRequirement } from "@/lib/closureEvidence";
 import {
   clearAdminSession,
   fetchVerifiedAdminSession,
@@ -1223,6 +1224,7 @@ const nonRequesterAttachmentSources = new Set([
   "coverage_tutor_follow_up",
   "closure_email",
   "closure_evidence",
+  "progress_evidence",
 ]);
 
 function getDefaultDashboardSortOrder(isLearningPlanCoverageSection: boolean): DashboardSortOrder {
@@ -1620,7 +1622,9 @@ const AgentDashboard = () => {
   const isSlaAutoManaged = Boolean(activeDetail) && autoManagedSlaStatuses.has(draftStatus);
   const effectiveDraftSlaStatus = draftSlaStatus;
   const isStatusChanging = Boolean(activeDetail) && draftStatus !== activeDetail.ticket.status;
-  const canSubmitStatusChange = !isStatusChanging || Boolean(trimmedNotes);
+  const canSubmitStatusChange = !isStatusChanging || (
+    draftStatus === "Closed" ? meetsClosureEvidenceRequirement(trimmedNotes) : Boolean(trimmedNotes)
+  );
   const normalizedConsoleSearch = normalizeConsoleSearchValue(consoleSearch);
   const compactConsoleSearch = compactConsoleSearchValue(normalizedConsoleSearch);
   const normalizedDashboardSearch = normalizeConsoleSearchValue(dashboardSearch);
@@ -4643,11 +4647,12 @@ const AgentDashboard = () => {
     return payload;
   }
 
-  async function addClosedTicketEvidence(ticketId: string, images: File[], note: string) {
+  async function saveTicketEvidence(ticketId: string, images: File[], note: string, forClosure: boolean) {
     const body = new FormData();
     body.append("note", note);
-    images.forEach((image) => body.append("closureImages", image));
-    const response = await fetch(`/api/admin/tickets/${encodeURIComponent(ticketId)}/closure-evidence`, {
+    images.forEach((image) => body.append(forClosure ? "closureImages" : "images", image));
+    const endpoint = forClosure ? "closure-evidence" : "progress-evidence";
+    const response = await fetch(`/api/admin/tickets/${encodeURIComponent(ticketId)}/${endpoint}`, {
       method: "POST", headers: buildCsrfHeaders(), body,
     });
     const payload = (await response.json().catch(() => null)) as DetailResponse | null;
@@ -4655,9 +4660,10 @@ const AgentDashboard = () => {
       if ((response.status === 401 || response.status === 403) && await reconcileAdminAuthorizationFailure()) {
         throw new Error("Admin session is required.");
       }
-      throw new Error(payload?.message || "Could not save closure evidence.");
+      throw new Error(payload?.message || "Could not save evidence.");
     }
     syncDetailAcrossViews(payload);
+    if (!forClosure) toast.success(`Evidence saved on ticket ${ticketId}.`);
     return payload;
   }
 
@@ -5437,12 +5443,6 @@ const AgentDashboard = () => {
       return false;
     }
 
-    const closeNote = notes.trim();
-    if (!closeNote) {
-      toast.error("Add an internal note before closing this ticket.");
-      return false;
-    }
-
     const currentAssignedAgentId = activeDetail.ticket.assignedAgentId ? String(activeDetail.ticket.assignedAgentId) : "unassigned";
     const nextAssignedAgentId = canAssignActiveTicket
       && draftAgentId !== currentAssignedAgentId
@@ -5455,7 +5455,7 @@ const AgentDashboard = () => {
       documentation: documentationToSave,
       status: "Closed",
       statusReason: "Closed via Agent",
-      note: closeNote,
+      note: notes.trim(),
       assignedAgentId: nextAssignedAgentId,
       slaStatus: effectiveDraftSlaStatus,
       closureNotification,
@@ -6926,10 +6926,16 @@ const AgentDashboard = () => {
       : null;
     const documentationUploadFiles = getDocumentationUploadFiles(standardDocumentationToSave);
 
-    if (nextStatus !== activeDetail.ticket.status && !nextNote) {
-      standardActionNoteRef.current?.focus();
-      toast.error("Add an internal note before changing the ticket status.");
-      return false;
+    if (nextStatus !== previousStatus) {
+      const closing = nextStatus === "Closed";
+      const canChangeStatus = closing
+        ? meetsClosureEvidenceRequirement(nextNote, overrides?.closureNotification?.images)
+        : Boolean(nextNote);
+      if (!canChangeStatus) {
+        standardActionNoteRef.current?.focus();
+        toast.error(closing ? closureEvidenceRequirement : "Add an internal note before changing the ticket status.");
+        return false;
+      }
     }
 
     setIsSaving(true);
@@ -7786,6 +7792,7 @@ const AgentDashboard = () => {
                             <div className="flex flex-wrap items-center gap-2">
                               <TicketStatusEditor ticketId={ticket.id} status={ticket.status} label={getDisplayedTicketStatus(ticket)}
                                 disabled={!hasFullAdminAccess || Boolean(ticket.isArchived)}
+                                onSaveEvidence={async (images, note) => { await saveTicketEvidence(ticket.id, images, note, false); }}
                                 onConfirm={(status, note, closureNotification) => updateDashboardTicketStatus(ticket, status, note, closureNotification)} />
                               {ticket.status === "Closed" ? (
                                 <TicketResolutionButton ticket={ticket} onOpen={() => setClosureDetailsTicketId(ticket.id)} />
@@ -7801,6 +7808,7 @@ const AgentDashboard = () => {
                               <div className="flex flex-wrap items-center gap-2">
                                 <TicketStatusEditor ticketId={ticket.id} status={ticket.status} label={getDisplayedTicketStatus(ticket)}
                                   disabled={!hasFullAdminAccess || Boolean(ticket.isArchived)}
+                                  onSaveEvidence={async (images, note) => { await saveTicketEvidence(ticket.id, images, note, false); }}
                                   onConfirm={(status, note, closureNotification) => updateDashboardTicketStatus(ticket, status, note, closureNotification)} />
                                 {ticket.status === "Closed" ? (
                                   <TicketResolutionButton ticket={ticket} onOpen={() => setClosureDetailsTicketId(ticket.id)} />
@@ -9874,7 +9882,9 @@ const AgentDashboard = () => {
                       ) : null}
                     </div>
 
-                    <ClosureEvidenceList attachments={activeDetail.attachments} />
+                    <TicketEvidenceList title="Progress evidence"
+                      files={activeDetail.attachments.filter((file) => file.metadata?.source === "progress_evidence")} />
+                    <TicketEvidenceList title="Closure evidence" files={getClosureEvidenceAttachments(activeDetail.attachments)} />
 
                   </TabsContent>
                 </Tabs>
@@ -9891,11 +9901,11 @@ const AgentDashboard = () => {
                     </Label>
                     <span className={cn(
                       "rounded-full border px-2.5 py-0.5 text-[11px] font-semibold",
-                      activeDetail.ticket.status !== "Closed" || isStatusChanging
+                      isStatusChanging
                         ? "border-amber-200 bg-amber-50 text-amber-700"
                         : "border-slate-200 bg-slate-50 text-slate-600",
                     )}>
-                      {activeDetail.ticket.status !== "Closed" || isStatusChanging ? "Required to close/change status" : "Optional"}
+                      {isStatusChanging ? "Required for this status change" : "Optional"}
                     </span>
                   </div>
                   <Textarea
@@ -9903,15 +9913,15 @@ const AgentDashboard = () => {
                     ref={standardActionNoteRef}
                     rows={3}
                     className="mt-2 rounded-2xl bg-white"
-                    placeholder="Add an internal note before closing or changing this ticket status..."
+                    placeholder="Describe what you fixed or verified..."
                     value={notes}
                     onChange={(event) => setNotes(event.target.value)}
                   />
                   <p className={cn("mt-2 text-xs", !canSubmitStatusChange ? "text-destructive" : "text-muted-foreground")}>
                     {isStatusChanging
-                      ? "A note is required before changing this ticket status."
+                      ? draftStatus === "Closed" ? closureEvidenceRequirement : "A note is required before changing this ticket status."
                       : activeDetail.ticket.status !== "Closed"
-                        ? "Write the reason here before closing the ticket. Documentation-only saves can still be saved without a note."
+                        ? closureEvidenceRequirement
                         : "This note is visible to support staff only and will be saved in the activity log."}
                   </p>
                 </section>
@@ -10008,7 +10018,7 @@ const AgentDashboard = () => {
           ticketId={closureDetailsTicketId}
           onClose={() => setClosureDetailsTicketId("")}
           loadTicket={fetchTicketDetail}
-          onAddEvidence={addClosedTicketEvidence}
+          onAddEvidence={(ticketId, images, note) => saveTicketEvidence(ticketId, images, note, true)}
           onViewActivity={(ticketId) => void openTicket(ticketId, "activity")}
         />
       ) : null}
@@ -12076,7 +12086,7 @@ const CoverageTicketDetailsPanel = ({
           {draftStatus}
         </div>
         <p className="mt-1 text-xs text-muted-foreground">
-          Coverage tickets usually close through the tutor workflow, but admins can also close them manually with an internal note.
+          Coverage tickets usually close through the tutor workflow. Admins can also close them manually.
         </p>
       </div>
       <div>
@@ -12172,7 +12182,7 @@ const CoverageTicketDetailsPanel = ({
 
     <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
       <div className="text-xs text-muted-foreground">
-        {readOnly ? "Closed tickets are view-only." : "Review ticket metadata, save your changes, or close the coverage ticket with a required internal note."}
+        {readOnly ? "Closed tickets are view-only." : closureEvidenceRequirement}
       </div>
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="outline" onClick={onCancel}>
@@ -13305,7 +13315,7 @@ const CoverageTicketWorkspace = ({
                 />
                 {isStatusChanging ? (
                   <p className={cn("text-xs", canSubmitStatusChange ? "text-muted-foreground" : "text-destructive")}>
-                    A note is required before changing this ticket status.
+                    {draftStatus === "Closed" ? closureEvidenceRequirement : "A note is required before changing this ticket status."}
                   </p>
                 ) : (
                   <p className="text-xs text-muted-foreground">
@@ -14352,7 +14362,7 @@ const CoverageTicketWorkspace = ({
               ? hasCoverageFollowUpOpportunity
                 ? "Closed tickets are view-only, but you can still send presentation files for accepted tutor requests."
                 : "Closed tickets are view-only."
-              : "Save your work, submit a tutor request, or close the coverage ticket with a required internal note."}
+              : closureEvidenceRequirement}
         </div>
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="outline" onClick={onCancel}>
@@ -14423,7 +14433,9 @@ const CoverageTicketWorkspace = ({
             onCloseTicket={onCloseTicket}
             onSaveDetails={onSaveDetails}
           />
-          <ClosureEvidenceList attachments={attachments} />
+          <TicketEvidenceList title="Progress evidence"
+            files={attachments.filter((file) => file.metadata?.source === "progress_evidence")} />
+          <TicketEvidenceList title="Closure evidence" files={getClosureEvidenceAttachments(attachments)} />
         </TabsContent>
       </Tabs>
 
@@ -17500,13 +17512,12 @@ function getCoverageAttachmentPreviewKind(file: Pick<CoverageCardAttachment, "mi
   return "unsupported";
 }
 
-function ClosureEvidenceList({ attachments }: { attachments: AttachmentItem[] }) {
-  const files = getClosureEvidenceAttachments(attachments);
+function TicketEvidenceList({ title, files }: { title: string; files: AttachmentItem[] }) {
   if (files.length === 0) return null;
 
   return (
     <section className="space-y-2 rounded-2xl border p-4">
-      <div className="text-sm font-semibold">Closure evidence</div>
+      <div className="text-sm font-semibold">{title}</div>
       <p className="text-xs text-muted-foreground">Saved on this ticket for support staff.</p>
       <div className="grid gap-3 sm:grid-cols-2">
         {files.map((file) => (
@@ -19822,6 +19833,7 @@ const activityEventLabels: Record<string, string> = {
   follow_up_ticket_created: "Follow-up Ticket Created",
   internal_note: "Internal Note",
   closure_evidence_added: "Closure Evidence Added",
+  progress_evidence_added: "Progress Evidence Added",
   closure_email_requested: "Closure Email Queued",
   closure_email_skipped: "Closure Email Skipped",
   documentation_attachment_added: "Documentation Attachment Added",
@@ -20121,6 +20133,8 @@ function getActivityEventSummary(item: HistoryItem) {
       return "Internal note recorded";
     case "closure_evidence_added":
       return "Closure evidence image saved on the ticket";
+    case "progress_evidence_added":
+      return "Progress evidence image saved on the ticket";
     case "closure_email_requested":
       return "Closure email requested by the resolving agent";
     case "closure_email_skipped":

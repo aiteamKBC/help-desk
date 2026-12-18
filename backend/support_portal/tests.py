@@ -7687,7 +7687,7 @@ class AdminTicketUpdateTests(SimpleTestCase):
         actor_access_patcher.start()
         self.addCleanup(actor_access_patcher.stop)
 
-    def test_update_admin_ticket_requires_note_when_status_changes(self):
+    def test_update_admin_ticket_requires_evidence_to_close_or_a_note_for_other_status_changes(self):
         ticket = {
             "id": 17,
             "public_id": "KBC-000017",
@@ -7710,11 +7710,12 @@ class AdminTicketUpdateTests(SimpleTestCase):
             patch.object(services, "apply_ticket_sla_policy"),
             patch.object(services, "require_actor_can_access_admin_ticket"),
         ):
-            with self.assertRaises(services.ApiError) as error_context:
-                services.update_admin_ticket("KBC-000017", {"status": "Closed", "note": ""})
-
-        self.assertEqual(error_context.exception.status_code, 400)
-        self.assertEqual(error_context.exception.message, "Add an internal note before changing the ticket status.")
+            for note in ("", "Done", "Fixed" + " " * 30 + "login"):
+                with self.subTest(note=note):
+                    with self.assertRaisesMessage(services.ApiError, "Attach a closure evidence image or write an internal note of at least 20 characters."):
+                        services.update_admin_ticket("KBC-000017", {"status": "Closed", "note": note})
+            with self.assertRaisesMessage(services.ApiError, "Add an internal note before changing the ticket status."):
+                services.update_admin_ticket("KBC-000017", {"status": "Pending", "note": ""})
 
     def test_update_admin_ticket_rejects_closing_chat_while_ticket_stays_open(self):
         ticket = {
@@ -7794,7 +7795,7 @@ class AdminTicketUpdateTests(SimpleTestCase):
             patch.object(services, "insert_history_event") as insert_history_event,
             patch.object(services, "fetch_admin_ticket_detail", return_value=detail),
         ):
-            response = services.update_admin_ticket("KBC-000017", {"status": "Closed", "note": "Resolved by admin"})
+            response = services.update_admin_ticket("KBC-000017", {"status": "Closed", "note": "Verified login works"})
 
         self.assertEqual(response, detail)
         update_params = cursor.execute.call_args_list[0].args[1]
@@ -9303,7 +9304,7 @@ class AdminTicketUpdateTests(SimpleTestCase):
             services.update_admin_ticket("KBC-000017", {"chatState": "open"})
             persist_conversation_chat_duration.assert_not_called()
 
-            services.update_admin_ticket("KBC-000017", {"status": "Closed", "chatState": "closed", "note": "Resolved"})
+            services.update_admin_ticket("KBC-000017", {"status": "Closed", "chatState": "closed", "note": "Resolved during the support chat."})
             persist_conversation_chat_duration.assert_called_once_with(17, 44)
 
     def test_update_admin_ticket_does_not_assign_first_saver_when_ticket_is_unassigned(self):
@@ -9478,7 +9479,7 @@ class AdminTicketUpdateTests(SimpleTestCase):
                 {
                     "status": "Closed",
                     "statusReason": services.STATUS_REASON_CLOSED_BY_AGENT,
-                    "note": "Resolved",
+                    "note": "Verified the requested fix.",
                     "actorUsername": "agent",
                 },
             )

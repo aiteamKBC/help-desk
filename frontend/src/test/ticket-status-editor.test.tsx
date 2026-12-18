@@ -20,7 +20,9 @@ it("shows closure note, evidence and email choice together with one confirmation
   expect(screen.getByRole("switch", { name: "Send closure email" })).not.toBeChecked();
   expect(screen.getByLabelText("Closure evidence images (optional)")).toHaveAttribute("multiple");
   expect(screen.getByRole("button", { name: "Upload images" })).toBeVisible();
-  const note = screen.getByRole("textbox", { name: "Internal note *" });
+  const note = screen.getByRole("textbox", { name: "Internal note" });
+  expect(screen.getByRole("button", { name: "Close ticket without email" })).toBeDisabled();
+  fireEvent.change(note, { target: { value: "Fixed                     login" } });
   expect(screen.getByRole("button", { name: "Close ticket without email" })).toBeDisabled();
   fireEvent.change(note, { target: { value: "  Resolved with the requester  " } });
   fireEvent.keyDown(note, { key: " " });
@@ -56,7 +58,7 @@ it("adds screenshots pasted from the status button or note field when closing a 
   fireEvent.paste(closedButton, { clipboardData: { files: [screenshot] } });
   expect(screen.getByRole("status")).toHaveTextContent("1 image selected");
 
-  const note = screen.getByRole("textbox", { name: "Internal note *" });
+  const note = screen.getByRole("textbox", { name: "Internal note" });
   expect(fireEvent.paste(note, { clipboardData: { files: [], getData: () => "Resolution note" } })).toBe(true);
   fireEvent.change(note, { target: { value: "Resolution note" } });
   fireEvent.paste(note, { clipboardData: { files: [screenshot] } });

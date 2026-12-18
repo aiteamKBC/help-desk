@@ -8,6 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ClosureEvidencePicker } from "@/components/support/ClosureEvidencePicker";
+import { closureEvidenceRequirement, meetsClosureEvidenceRequirement } from "@/lib/closureEvidence";
 
 export interface ClosureNotificationInput {
   send: boolean;
@@ -83,9 +84,10 @@ export function CloseTicketForm({
   }, [open, sendEmail, ticketId]);
 
   const emailReady = !sendEmail || Boolean(draft?.available && subject.trim() && message.trim());
+  const canClose = meetsClosureEvidenceRequirement(trimmedNote, images) && emailReady;
 
   async function confirm() {
-    if (!trimmedNote || !emailReady) return;
+    if (isSaving || !canClose) return;
     const didClose = await onConfirm({ send: sendEmail, subject: subject.trim(), message: message.trim(), ...(images.length ? { images } : {}) });
     if (didClose) onClose();
   }
@@ -99,9 +101,11 @@ export function CloseTicketForm({
 
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-6">
           <div className="space-y-2">
-            <Label htmlFor={`close-note-${ticketId}`}>Internal note *</Label>
+            <Label htmlFor={`close-note-${ticketId}`}>Internal note</Label>
             <Textarea id={`close-note-${ticketId}`} className="min-h-36 resize-y" value={note} onChange={(event) => onNoteChange(event.target.value)}
-              placeholder="Add the internal reason for closing this ticket..." disabled={isSaving} />
+              placeholder="Describe what you fixed or verified..." disabled={isSaving}
+              aria-describedby={`close-evidence-requirement-${ticketId}`} />
+            <p id={`close-evidence-requirement-${ticketId}`} className="text-sm font-medium">{closureEvidenceRequirement}</p>
             <p className="text-xs text-muted-foreground">Visible to support staff only. It is never copied into the email.</p>
           </div>
 
@@ -157,7 +161,7 @@ export function CloseTicketForm({
 
         <DialogFooter className="shrink-0 gap-2 border-t px-5 py-4 sm:px-6">
           <Button type="button" variant="outline" onClick={onClose} disabled={isSaving}>Cancel</Button>
-          <Button type="button" variant="destructive" onClick={() => void confirm()} disabled={isSaving || !trimmedNote || !emailReady}>
+          <Button type="button" variant="destructive" onClick={() => void confirm()} disabled={isSaving || !canClose}>
             {isSaving ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : <X className="mr-2 h-4 w-4" />}
             {sendEmail ? "Close ticket & queue email" : "Close ticket without email"}
           </Button>

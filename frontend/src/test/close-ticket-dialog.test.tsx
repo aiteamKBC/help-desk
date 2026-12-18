@@ -11,7 +11,7 @@ it("keeps email off by default and only loads the editable draft after opt-in", 
   }), { status: 200, headers: { "Content-Type": "application/json" } }));
   const onConfirm = vi.fn(async () => true);
 
-  render(<CloseTicketDialog open onOpenChange={() => {}} ticketId="KBC-1" note="Resolved"
+  render(<CloseTicketDialog open onOpenChange={() => {}} ticketId="KBC-1" note="Verified login works"
     onNoteChange={() => {}} isSaving={false} onConfirm={onConfirm} />);
 
   const toggle = screen.getByRole("switch", { name: "Send closure email" });
@@ -68,11 +68,12 @@ it("adds selected and dropped images, previews them, and removes one before emai
 it("saves closure evidence when email remains off", async () => {
   const fetchMock = vi.spyOn(globalThis, "fetch");
   const onConfirm = vi.fn(async () => true);
-  render(<CloseTicketDialog open onOpenChange={() => {}} ticketId="KBC-2" note="Resolved"
+  render(<CloseTicketDialog open onOpenChange={() => {}} ticketId="KBC-2" note=""
     onNoteChange={() => {}} isSaving={false} onConfirm={onConfirm} />);
 
   const first = new File(["image one"], "proof.png", { type: "image/png" });
   const second = new File(["image two"], "proof-2.png", { type: "image/png" });
+  expect(screen.getByRole("button", { name: "Close ticket without email" })).toBeDisabled();
   fireEvent.change(screen.getByLabelText("Closure evidence images (optional)"), { target: { files: [first, second] } });
   expect(screen.getByRole("status")).toHaveTextContent("2 images selected");
   fireEvent.click(screen.getByRole("button", { name: "Close ticket without email" }));

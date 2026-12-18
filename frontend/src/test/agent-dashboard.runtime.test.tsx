@@ -517,6 +517,41 @@ describe("AgentDashboard runtime", () => {
     expect(screen.getByText("Assigned to Ayman Badewi")).toBeInTheDocument();
   });
 
+  it("saves progress evidence from the status dialog without a status update", async () => {
+    const detail = buildRuntimeTicketDetail("KBC-000001");
+    const writes: { url: string; body: BodyInit | null | undefined }[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("/api/admin/tickets") && init?.method && init.method !== "GET") {
+        writes.push({ url, body: init.body });
+        return new Response(JSON.stringify(detail), { status: 200 });
+      }
+      if (url.startsWith("/api/admin/tickets") && !url.includes("/metrics")) {
+        return new Response(JSON.stringify({ tickets: [detail.ticket] }), { status: 200 });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+    render(<MemoryRouter initialEntries={["/admin"]}><AgentDashboard /></MemoryRouter>);
+    const trigger = await screen.findByRole("button", { name: "Change status for KBC-000001" });
+    const initialStatus = trigger.textContent;
+    fireEvent.click(trigger);
+    const save = screen.getByRole("button", { name: "Save evidence" });
+    expect(save).toBeDisabled();
+    const note = screen.getByRole("textbox", { name: "Internal note" });
+    fireEvent.change(note, { target: { value: "Verified the first fix" } });
+    fireEvent.paste(note, { clipboardData: { files: [new File(["image"], "proof.png", { type: "image/png" })] } });
+    fireEvent.click(save);
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save evidence" })).not.toBeInTheDocument());
+    expect(writes).toHaveLength(1);
+    expect(writes[0].url).toBe("/api/admin/tickets/KBC-000001/progress-evidence");
+    const form = writes[0].body as FormData;
+    expect(form.get("note")).toBe("Verified the first fix");
+    expect(form.get("images")).toMatchObject({ name: "Screenshot-1.png", type: "image/png" });
+    expect(screen.getByRole("button", { name: "Change status for KBC-000001" }).textContent).toBe(initialStatus);
+  });
+
   it("confirms a status change directly from the table and updates the row without opening ticket details", async () => {
     let detail = buildRuntimeTicketDetail("KBC-000001");
     const patches: Record<string, unknown>[] = [];
@@ -532,7 +567,7 @@ describe("AgentDashboard runtime", () => {
       if (url === "/api/admin/tickets/KBC-000001" && (!init?.method || init.method === "GET")) {
         return new Response(JSON.stringify({ ...detail, history: [
           { id: 3, eventType: "closure_email_skipped", actorLabel: "Ayman Badewi", payload: { send: false }, createdAt: "2026-06-14T10:00:02.000Z" },
-          { id: 2, eventType: "internal_note", actorLabel: "Ayman Badewi", payload: { note: "Issue resolved" }, createdAt: "2026-06-14T10:00:01.000Z" },
+          { id: 2, eventType: "internal_note", actorLabel: "Ayman Badewi", payload: { note: "Issue resolved and verified" }, createdAt: "2026-06-14T10:00:01.000Z" },
           { id: 1, eventType: "status_changed", actorLabel: "Ayman Badewi", payload: { from: "Open", to: "Closed" }, createdAt: "2026-06-14T10:00:00.000Z" },
         ] }), { status: 200 });
       }
@@ -545,19 +580,19 @@ describe("AgentDashboard runtime", () => {
     const trigger = await screen.findByRole("button", { name: "Change status for KBC-000001" });
     fireEvent.click(trigger);
     fireEvent.click(screen.getByRole("button", { name: /^Closed$/ }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Internal note *" }), { target: { value: "Issue resolved" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Internal note" }), { target: { value: "Issue resolved and verified" } });
     expect(patches).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Close ticket without email" }));
     await waitFor(() => expect(patches).toEqual([{
       status: "Closed",
       statusReason: "Closed via Agent",
-      note: "Issue resolved",
+      note: "Issue resolved and verified",
       closureNotification: { send: false, subject: "", message: "" },
     }]));
     await waitFor(() => expect(screen.getByRole("button", { name: "Change status for KBC-000001" })).toHaveTextContent("Closed"));
     expect(screen.queryByRole("heading", { name: "Ticket KBC-000001" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "View closure details for KBC-000001" }));
-    expect(await screen.findByText("Issue resolved")).toBeInTheDocument();
+    expect(await screen.findByText("Issue resolved and verified")).toBeInTheDocument();
     expect(screen.getByText("No closure email requested")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Ticket KBC-000001" })).not.toBeInTheDocument();
   });
@@ -588,7 +623,7 @@ describe("AgentDashboard runtime", () => {
     render(<MemoryRouter initialEntries={["/admin"]}><AgentDashboard /></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: "Change status for KBC-000001" }));
     fireEvent.click(screen.getByRole("button", { name: /^Closed$/ }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Internal note *" }), { target: { value: "Issue resolved" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Internal note" }), { target: { value: "Issue resolved" } });
     fireEvent.click(screen.getByRole("switch", { name: "Send closure email" }));
     const files = [
       new File(["image one"], "steps.png", { type: "image/png" }),
@@ -629,7 +664,6 @@ describe("AgentDashboard runtime", () => {
     render(<MemoryRouter initialEntries={["/admin"]}><AgentDashboard /></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: "Change status for KBC-000001" }));
     fireEvent.click(screen.getByRole("button", { name: /^Closed$/ }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Internal note *" }), { target: { value: "Resolved with proof" } });
     const files = [
       new File(["image one"], "proof.png", { type: "image/png" }),
       new File(["image two"], "proof-2.png", { type: "image/png" }),
@@ -640,7 +674,7 @@ describe("AgentDashboard runtime", () => {
     await waitFor(() => expect(submitted).not.toBeNull());
     expect((submitted!.getAll("closureImages") as File[]).map((file) => file.name)).toEqual(["proof.png", "proof-2.png"]);
     expect(JSON.parse(String(submitted!.get("closureNotification")))).toEqual({ send: false, subject: "", message: "" });
-    expect(submitted!.get("note")).toBe("Resolved with proof");
+    expect(submitted!.get("note")).toBe("");
     expect(draftRequested).toBe(false);
     expect(await screen.findByRole("button", { name: "View evidence for KBC-000001" })).toBeVisible();
   });
@@ -1815,7 +1849,7 @@ describe("AgentDashboard runtime", () => {
     fireEvent.click(within(workspaceFooter as HTMLElement).getByRole("button", { name: /^Close$/i }));
     expect(await screen.findByText("Close Ticket KBC-000002")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Internal note *"), {
+    fireEvent.change(within(screen.getByRole("dialog", { name: "Close Ticket KBC-000002" })).getByLabelText("Internal note"), {
       target: { value: "Closing this coverage ticket after manual review." },
     });
     fireEvent.click(screen.getByRole("button", { name: "Close ticket without email" }));
@@ -1873,7 +1907,7 @@ describe("AgentDashboard runtime", () => {
     expect(ticketRow).toBeTruthy();
     fireEvent.click(ticketRow as HTMLElement);
 
-    const noteField = await screen.findByPlaceholderText(/Add an internal note before closing/i);
+    const noteField = await screen.findByLabelText("Internal note");
 
     // Type the note once and Save.
     fireEvent.change(noteField, { target: { value: "Resolved and verified with the learner." } });
