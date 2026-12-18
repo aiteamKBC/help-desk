@@ -613,6 +613,7 @@ describe("AgentDashboard runtime", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Change status for KBC-000001" })).toHaveTextContent("Closed"));
     expect(screen.queryByRole("heading", { name: "Ticket KBC-000001" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /View note and evidence for ticket KBC-000001/ }));
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Support" }), { button: 0 });
     fireEvent.click(screen.getByRole("button", { name: "Closure details" }));
     expect(await screen.findByText("Issue resolved and verified")).toBeInTheDocument();
     expect(screen.getByText("No closure email requested")).toBeInTheDocument();
@@ -1967,7 +1968,7 @@ describe("AgentDashboard runtime", () => {
     globalThis.fetch = originalFetch;
   });
 
-  it("separates closure evidence from requester files and navigates all images", async () => {
+  it("shows requester and support files in separate tabs and scopes image navigation", async () => {
     const originalFetch = globalThis.fetch;
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -2062,24 +2063,31 @@ describe("AgentDashboard runtime", () => {
     // The attached image is listed by name and rendered as a thumbnail.
     expect(within(dialog).getByText("screenshot.png")).toBeInTheDocument();
     expect(within(dialog).getByAltText("screenshot.png")).toBeInTheDocument();
-    expect(within(dialog).getByText("Requester images & files (4)")).toBeInTheDocument();
-    expect(within(dialog).getByText("Closure evidence (2)")).toBeInTheDocument();
-    expect(within(dialog).getByText("closure-proof.png")).toBeInTheDocument();
-    expect(within(dialog).getByText("closure-result.png")).toBeInTheDocument();
+    expect(within(dialog).getByText("Requester files (4)")).toBeInTheDocument();
+    expect(within(dialog).queryByText("closure-proof.png")).not.toBeInTheDocument();
 
     fireEvent.click(within(dialog).getByRole("button", { name: /^screenshot\.png / }));
     expect(await screen.findByRole("heading", { name: "screenshot.png" })).toBeInTheDocument();
-    expect(screen.getByText("Image 1 of 5")).toBeInTheDocument();
+    expect(screen.getByText("Image 1 of 3")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Previous image" })).toBeDisabled();
 
     fireEvent.click(screen.getByRole("button", { name: "Next image" }));
     expect(await screen.findByRole("heading", { name: "screenshot-2.png" })).toBeInTheDocument();
-    expect(screen.getByText("Image 2 of 5")).toBeInTheDocument();
+    expect(screen.getByText("Image 2 of 3")).toBeInTheDocument();
 
     fireEvent.keyDown(screen.getByRole("button", { name: "Next image" }), { key: "ArrowRight" });
     expect(await screen.findByRole("heading", { name: "screenshot-3.png" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Next image" }));
+    expect(screen.getByRole("button", { name: "Next image" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+    fireEvent.mouseDown(within(dialog).getByRole("tab", { name: "Support" }), { button: 0 });
+    expect(within(dialog).getByText("Closure evidence (2)")).toBeInTheDocument();
+    expect(within(dialog).getByText("closure-result.png")).toBeInTheDocument();
+    expect(within(dialog).queryByText("A learner can't submit her assignment")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("screenshot.png")).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: /^closure-proof\.png / }));
     expect(await screen.findByRole("heading", { name: "closure-proof.png" })).toBeInTheDocument();
+    expect(screen.getByText("Image 1 of 2")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Next image" }));
     expect(await screen.findByRole("heading", { name: "closure-result.png" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next image" })).toBeDisabled();

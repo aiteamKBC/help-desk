@@ -1451,6 +1451,7 @@ const AgentDashboard = () => {
   // the requester's note plus the images they submitted with the ticket.
   const [attachmentPopupTicket, setAttachmentPopupTicket] = useState<TicketSummary | null>(null);
   const [attachmentPopupDetail, setAttachmentPopupDetail] = useState<TicketDetailResponse | null>(null);
+  const [attachmentPopupTab, setAttachmentPopupTab] = useState("requester");
   const [attachmentPopupLoading, setAttachmentPopupLoading] = useState(false);
   const [attachmentPopupError, setAttachmentPopupError] = useState("");
   const [attachmentPopupPreview, setAttachmentPopupPreview] = useState<AttachmentPreviewItem | null>(null);
@@ -4673,6 +4674,9 @@ const AgentDashboard = () => {
     attachmentPopupTicketIdRef.current = ticket.id;
     setAttachmentPopupTicket(ticket);
     setAttachmentPopupDetail(null);
+    setAttachmentPopupTab(ticket.hasInternalNote || ticket.progressImageCount || ticket.hasResolutionEvidence || ticket.hasResolutionEmail
+      ? "support"
+      : "requester");
     setAttachmentPopupError("");
     setAttachmentPopupLoading(true);
 
@@ -10005,30 +10009,14 @@ const AgentDashboard = () => {
       ) : null}
 
       <Dialog open={Boolean(attachmentPopupTicket)} onOpenChange={(open) => !open && closeAttachmentPopup()}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="max-w-2xl gap-3">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Paperclip className="h-4 w-4" />
-              Attachment
-              {attachmentPopupTicket ? (
-                <span className="font-mono text-sm text-muted-foreground">{attachmentPopupTicket.id}</span>
-              ) : null}
+              Ticket attachments
+              <span className="font-mono text-xs font-normal text-muted-foreground">{attachmentPopupTicket?.id}</span>
             </DialogTitle>
-            <DialogDescription>
-              Support updates, requester attachments, and closure evidence.
-            </DialogDescription>
+            <DialogDescription className="sr-only">Notes and files for this ticket.</DialogDescription>
           </DialogHeader>
-
-          {attachmentPopupTicket?.status === "Closed" ? (
-            <div>
-              <Button type="button" size="sm" variant="outline" onClick={() => {
-                setClosureDetailsTicketId(attachmentPopupTicket.id);
-                closeAttachmentPopup();
-              }}>
-                Closure details
-              </Button>
-            </div>
-          ) : null}
 
           {attachmentPopupLoading ? (
             <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
@@ -10040,94 +10028,66 @@ const AgentDashboard = () => {
             </div>
           ) : attachmentPopupDetail ? (
             (() => {
-              const requesterAttachments = getRequesterEvidenceAttachments(attachmentPopupDetail.attachments);
-              const closureAttachments = getClosureEvidenceAttachments(attachmentPopupDetail.attachments);
-              const progressAttachments = getProgressEvidenceAttachments(attachmentPopupDetail.attachments);
-              const internalNote = attachmentPopupDetail.history.find((item) => (
+              const { ticket, attachments, history } = attachmentPopupDetail;
+              const requesterFiles = getRequesterEvidenceAttachments(attachments);
+              const closureFiles = getClosureEvidenceAttachments(attachments);
+              const progressFiles = getProgressEvidenceAttachments(attachments);
+              const internalNote = history.find((item) => (
                 (item.eventType === "internal_note" || item.eventType === "progress_evidence_added")
                 && getActivityPayloadTextValue(item.payload.note)
               ));
-              const noteText = attachmentPopupDetail.ticket.inquiry?.trim();
+              const requesterNote = ticket.inquiry?.trim();
               return (
-                <div className="max-h-[70vh] space-y-4 overflow-y-auto">
-                  {internalNote ? (
-                    <section>
-                      <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                        Latest internal note
-                      </div>
-                      <div className="rounded-xl border bg-secondary/40 p-3">
-                        <p className="whitespace-pre-wrap break-words text-sm leading-6">
-                          {getActivityPayloadTextValue(internalNote.payload.note)}
+                <Tabs value={attachmentPopupTab} onValueChange={setAttachmentPopupTab}>
+                  <TabsList aria-label="Attachment source" className="grid h-10 w-full grid-cols-2">
+                    <TabsTrigger value="requester">Requester</TabsTrigger>
+                    <TabsTrigger value="support">Support</TabsTrigger>
+                  </TabsList>
+                  <TabsContent value="requester" className="max-h-[65dvh] space-y-5 overflow-y-auto px-1 pb-1 pt-2">
+                    {requesterNote && (
+                      <section className="space-y-2">
+                        <h3 className="text-sm font-semibold">Requester note</h3>
+                        <p className="whitespace-pre-wrap break-words rounded-lg border bg-muted/40 p-3 text-sm leading-6">
+                          {requesterNote}
                         </p>
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          {[internalNote.actorLabel, formatDateTime(internalNote.createdAt)].filter(Boolean).join(" · ")}
-                        </p>
-                      </div>
-                    </section>
-                  ) : null}
-                  {[
-                    ...(progressAttachments.length ? [{ title: "Progress evidence", files: progressAttachments, empty: "" }] : []),
-                    { title: "Requester images & files", files: requesterAttachments, empty: "No requester images or files were attached." },
-                    { title: "Closure evidence", files: closureAttachments, empty: "No closure evidence was attached." },
-                  ].map((section) => (
-                    <section key={section.title}>
-                      <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                        {section.title}{section.files.length > 0 ? ` (${section.files.length})` : ""}
-                      </div>
-                      {section.files.length === 0 ? (
-                        <div className="rounded-xl border bg-background p-3 text-sm text-muted-foreground">{section.empty}</div>
-                      ) : (
-                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                          {section.files.map((file) => {
-                          const isImage = (file.mimeType || "").startsWith("image/");
-                          return (
-                            <button
-                              key={file.id}
-                              type="button"
-                              onClick={() => {
-                                if (!file.storageUrl) {
-                                  return;
-                                }
-                                setAttachmentPopupPreview(toAttachmentPreviewItem(file));
-                              }}
-                              disabled={!file.storageUrl}
-                              title={file.name}
-                              className="group flex flex-col overflow-hidden rounded-xl border bg-background text-left transition-colors hover:border-primary/40 disabled:cursor-not-allowed disabled:opacity-60"
-                            >
-                              <div className="flex h-28 items-center justify-center overflow-hidden bg-secondary/40">
-                                {isImage && file.storageUrl ? (
-                                  <AttachmentThumbnail
-                                    src={file.storageUrl}
-                                    alt={file.name}
-                                  />
-                                ) : (
-                                  <FileText className="h-8 w-8 text-muted-foreground" />
-                                )}
-                              </div>
-                              <div className="min-w-0 p-2">
-                                <div className="truncate text-xs font-medium" title={file.name}>
-                                  {file.name}
-                                </div>
-                                <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                                  {formatBytes(file.size)}
-                                </div>
-                              </div>
-                            </button>
-                          );
-                          })}
+                      </section>
+                    )}
+                    <AttachmentGallery title="Requester files" files={requesterFiles} onPreview={setAttachmentPopupPreview} />
+                    {!requesterNote && !requesterFiles.length && (
+                      <p className="py-6 text-center text-sm text-muted-foreground">The requester left no note or files.</p>
+                    )}
+                  </TabsContent>
+                  <TabsContent value="support" className="max-h-[65dvh] space-y-5 overflow-y-auto px-1 pb-1 pt-2">
+                    {internalNote && (
+                      <section className="space-y-2">
+                        <h3 className="text-sm font-semibold">Latest internal note</h3>
+                        <div className="rounded-lg border bg-muted/40 p-3">
+                          <p className="whitespace-pre-wrap break-words text-sm leading-6">
+                            {getActivityPayloadTextValue(internalNote.payload.note)}
+                          </p>
+                          <p className="mt-2 text-xs text-muted-foreground">
+                            {[internalNote.actorLabel, formatDateTime(internalNote.createdAt)].filter(Boolean).join(" ? ")}
+                          </p>
                         </div>
-                      )}
-                    </section>
-                  ))}
-                  <section>
-                    <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                      Requester note
-                    </div>
-                    <div className="whitespace-pre-wrap rounded-xl border bg-secondary/40 p-3 text-sm leading-6">
-                      {noteText || "No note was submitted."}
-                    </div>
-                  </section>
-                </div>
+                      </section>
+                    )}
+                    <AttachmentGallery title="Progress evidence" files={progressFiles} onPreview={setAttachmentPopupPreview} />
+                    <AttachmentGallery title="Closure evidence" files={closureFiles} onPreview={setAttachmentPopupPreview} />
+                    {!internalNote && !progressFiles.length && !closureFiles.length && (
+                      <p className="py-6 text-center text-sm text-muted-foreground">No internal notes or evidence have been saved.</p>
+                    )}
+                    {ticket.status === "Closed" && (
+                      <div className="flex justify-end border-t pt-3">
+                        <Button type="button" size="sm" variant="outline" onClick={() => {
+                          setClosureDetailsTicketId(ticket.id);
+                          closeAttachmentPopup();
+                        }}>
+                          Closure details
+                        </Button>
+                      </div>
+                    )}
+                  </TabsContent>
+                </Tabs>
               );
             })()
           ) : null}
@@ -10136,7 +10096,7 @@ const AgentDashboard = () => {
 
       <AttachmentPreviewDialog
         attachment={attachmentPopupPreview}
-        imageAttachments={getNavigableEvidenceImages(attachmentPopupDetail?.attachments || [])}
+        imageAttachments={getNavigableEvidenceImages(attachmentPopupDetail?.attachments || [], attachmentPopupTab)}
         onNavigate={setAttachmentPopupPreview}
         onClose={() => setAttachmentPopupPreview(null)}
       />
@@ -16079,6 +16039,37 @@ function getSmartPreviewDownloadName(fileName: string) {
   return `${safeFileName.slice(0, extensionIndex)}-smart-preview.png`;
 }
 
+function AttachmentGallery({ title, files, onPreview }: {
+  title: string;
+  files: AttachmentItem[];
+  onPreview: (file: AttachmentPreviewItem) => void;
+}) {
+  if (!files.length) return null;
+
+  return (
+    <section className="space-y-2">
+      <h3 className="text-sm font-semibold">{title} ({files.length})</h3>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {files.map((file) => (
+          <button key={file.id} type="button" disabled={!file.storageUrl}
+            onClick={() => onPreview(toAttachmentPreviewItem(file))} title={file.name}
+            className="group min-w-0 overflow-hidden rounded-lg border bg-background text-left transition-colors hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">
+            <div className="flex h-28 items-center justify-center overflow-hidden bg-muted/60">
+              {file.mimeType?.startsWith("image/") && file.storageUrl
+                ? <AttachmentThumbnail src={file.storageUrl} alt={file.name} />
+                : <FileText className="size-7 text-muted-foreground" aria-hidden="true" />}
+            </div>
+            <div className="p-2.5">
+              <div className="truncate text-xs font-medium">{file.name}</div>
+              <div className="mt-0.5 text-[11px] text-muted-foreground">{formatBytes(file.size)}</div>
+            </div>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 const AttachmentThumbnail = ({ src, alt }: { src: string; alt: string }) => {
   const [failedSource, setFailedSource] = useState<string | null>(null);
 
@@ -17593,12 +17584,13 @@ function getNavigableRequesterImages(attachments: AttachmentItem[]): AttachmentP
     .filter((file) => getAttachmentPreviewKind(file) === "image");
 }
 
-function getNavigableEvidenceImages(attachments: AttachmentItem[]): AttachmentPreviewItem[] {
-  const supportImages = [...getProgressEvidenceAttachments(attachments), ...getClosureEvidenceAttachments(attachments)]
+function getNavigableEvidenceImages(attachments: AttachmentItem[], tab: string): AttachmentPreviewItem[] {
+  if (tab === "requester") return getNavigableRequesterImages(attachments);
+
+  return [...getProgressEvidenceAttachments(attachments), ...getClosureEvidenceAttachments(attachments)]
     .filter((file) => Boolean(file.storageUrl))
     .map(toAttachmentPreviewItem)
     .filter((file) => getAttachmentPreviewKind(file) === "image");
-  return [...getNavigableRequesterImages(attachments), ...supportImages];
 }
 
 function getAttachmentPreviewKind(file: Pick<AttachmentPreviewItem, "mimeType" | "source"> | null | undefined) {
