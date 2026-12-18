@@ -24,11 +24,19 @@ it("shows closure note, evidence and email choice together with one confirmation
   expect(screen.getByRole("button", { name: "Close ticket without email" })).toBeDisabled();
   fireEvent.change(note, { target: { value: "Fixed                     login" } });
   expect(screen.getByRole("button", { name: "Close ticket without email" })).toBeDisabled();
-  fireEvent.change(note, { target: { value: "  Resolved with the requester  " } });
+  fireEvent.change(note, { target: { value: "Done" } });
+  expect(screen.getByText("4 / 50 characters minimum")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Close ticket without email" })).toBeDisabled();
+  fireEvent.change(note, { target: { value: "Verified the fix and confirmed the issue is gone." } });
+  expect(screen.getByText("49 / 50 characters minimum")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Close ticket without email" })).toBeDisabled();
+  const resolution = "Verified the fix and confirmed the issue was gone.";
+  fireEvent.change(note, { target: { value: `  ${resolution}  ` } });
+  expect(screen.getByText("50 / 50 characters minimum")).toBeVisible();
   fireEvent.keyDown(note, { key: " " });
   expect(onConfirm).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Close ticket without email" }));
-  await waitFor(() => expect(onConfirm).toHaveBeenCalledWith("Closed", "Resolved with the requester", {
+  await waitFor(() => expect(onConfirm).toHaveBeenCalledWith("Closed", resolution, {
     send: false,
     subject: "",
     message: "",

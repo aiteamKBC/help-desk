@@ -588,7 +588,7 @@ describe("AgentDashboard runtime", () => {
       if (url === "/api/admin/tickets/KBC-000001" && (!init?.method || init.method === "GET")) {
         return new Response(JSON.stringify({ ...detail, history: [
           { id: 3, eventType: "closure_email_skipped", actorLabel: "Ayman Badewi", payload: { send: false }, createdAt: "2026-06-14T10:00:02.000Z" },
-          { id: 2, eventType: "internal_note", actorLabel: "Ayman Badewi", payload: { note: "Issue resolved and verified" }, createdAt: "2026-06-14T10:00:01.000Z" },
+          { id: 2, eventType: "internal_note", actorLabel: "Ayman Badewi", payload: { note: "Fixed the login permissions and verified access with the requester." }, createdAt: "2026-06-14T10:00:01.000Z" },
           { id: 1, eventType: "status_changed", actorLabel: "Ayman Badewi", payload: { from: "Open", to: "Closed" }, createdAt: "2026-06-14T10:00:00.000Z" },
         ] }), { status: 200 });
       }
@@ -601,13 +601,13 @@ describe("AgentDashboard runtime", () => {
     const trigger = await screen.findByRole("button", { name: "Change status for KBC-000001" });
     fireEvent.click(trigger);
     fireEvent.click(screen.getByRole("button", { name: /^Closed$/ }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Internal note" }), { target: { value: "Issue resolved and verified" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Internal note" }), { target: { value: "Fixed the login permissions and verified access with the requester." } });
     expect(patches).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Close ticket without email" }));
     await waitFor(() => expect(patches).toEqual([{
       status: "Closed",
       statusReason: "Closed via Agent",
-      note: "Issue resolved and verified",
+      note: "Fixed the login permissions and verified access with the requester.",
       closureNotification: { send: false, subject: "", message: "" },
     }]));
     await waitFor(() => expect(screen.getByRole("button", { name: "Change status for KBC-000001" })).toHaveTextContent("Closed"));
@@ -616,7 +616,7 @@ describe("AgentDashboard runtime", () => {
     fireEvent.mouseDown(await screen.findByRole("tab", { name: "Support" }), { button: 0 });
     expect(screen.getByText("No closure email requested")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Closure details" }));
-    expect(await screen.findByText("Issue resolved and verified")).toBeInTheDocument();
+    expect(await screen.findByText("Fixed the login permissions and verified access with the requester.")).toBeInTheDocument();
     expect(screen.getByText("No closure email requested")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Ticket KBC-000001" })).not.toBeInTheDocument();
   });
@@ -1880,7 +1880,7 @@ describe("AgentDashboard runtime", () => {
     expect(await screen.findByText("Close Ticket KBC-000002")).toBeInTheDocument();
 
     fireEvent.change(within(screen.getByRole("dialog", { name: "Close Ticket KBC-000002" })).getByLabelText("Internal note"), {
-      target: { value: "Closing this coverage ticket after manual review." },
+      target: { value: "Closing this coverage ticket after reviewing the evidence with the learner." },
     });
     fireEvent.click(screen.getByRole("button", { name: "Close ticket without email" }));
 
@@ -1890,7 +1890,7 @@ describe("AgentDashboard runtime", () => {
 
     expect(patchRequests[0].body.status).toBe("Closed");
     expect(patchRequests[0].body.statusReason).toBe("Closed via Agent");
-    expect(patchRequests[0].body.note).toBe("Closing this coverage ticket after manual review.");
+    expect(patchRequests[0].body.note).toBe("Closing this coverage ticket after reviewing the evidence with the learner.");
   });
 
   it("keeps the internal note after Save Changes so Close reuses it without retyping", async () => {
@@ -1940,17 +1940,17 @@ describe("AgentDashboard runtime", () => {
     const noteField = await screen.findByLabelText("Internal note");
 
     // Type the note once and Save.
-    fireEvent.change(noteField, { target: { value: "Resolved and verified with the learner." } });
+    fireEvent.change(noteField, { target: { value: "Updated the learner record and verified the change with the learner." } });
     fireEvent.click(screen.getByRole("button", { name: /Save Changes/i }));
 
     await waitFor(() => {
       expect(patchRequests).toHaveLength(1);
     });
-    expect(patchRequests[0].body.note).toBe("Resolved and verified with the learner.");
+    expect(patchRequests[0].body.note).toBe("Updated the learner record and verified the change with the learner.");
 
     // The note must still be in the field (not cleared) so Close can reuse it.
     await waitFor(() => {
-      expect((noteField as HTMLTextAreaElement).value).toBe("Resolved and verified with the learner.");
+      expect((noteField as HTMLTextAreaElement).value).toBe("Updated the learner record and verified the change with the learner.");
     });
 
     // Close WITHOUT retyping the note (the footer button, not the sheet's X).
@@ -1964,7 +1964,7 @@ describe("AgentDashboard runtime", () => {
       expect(patchRequests).toHaveLength(2);
     });
     expect(patchRequests[1].body.status).toBe("Closed");
-    expect(patchRequests[1].body.note).toBe("Resolved and verified with the learner.");
+    expect(patchRequests[1].body.note).toBe("Updated the learner record and verified the change with the learner.");
 
     globalThis.fetch = originalFetch;
   });

@@ -11,7 +11,7 @@ it("keeps email off by default and only loads the editable draft after opt-in", 
   }), { status: 200, headers: { "Content-Type": "application/json" } }));
   const onConfirm = vi.fn(async () => true);
 
-  render(<CloseTicketDialog open onOpenChange={() => {}} ticketId="KBC-1" note="Verified login works"
+  render(<CloseTicketDialog open onOpenChange={() => {}} ticketId="KBC-1" note="Reset the login permissions and verified access with the requester."
     onNoteChange={() => {}} isSaving={false} onConfirm={onConfirm} />);
 
   const toggle = screen.getByRole("switch", { name: "Send closure email" });

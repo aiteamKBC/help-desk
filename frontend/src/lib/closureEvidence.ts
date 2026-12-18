@@ -4,11 +4,15 @@ const MAX_CLOSURE_IMAGES_TOTAL_BYTES = 10 * 1024 * 1024;
 const CLOSURE_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
 export const closureImageAccept = CLOSURE_IMAGE_TYPES.join(",");
-export const MIN_CLOSURE_NOTE_LENGTH = 20;
+export const MIN_CLOSURE_NOTE_LENGTH = 50;
 export const closureEvidenceRequirement = `Attach a closure evidence image or write an internal note of at least ${MIN_CLOSURE_NOTE_LENGTH} characters.`;
 
+export function getClosureNoteLength(note: string): number {
+  return Array.from(note.trim().replace(/\s+/g, " ")).length;
+}
+
 export function meetsClosureEvidenceRequirement(note: string, images?: File[]): boolean {
-  return Boolean(images?.length) || Array.from(note.trim().replace(/\s+/g, " ")).length >= MIN_CLOSURE_NOTE_LENGTH;
+  return Boolean(images?.length) || getClosureNoteLength(note) >= MIN_CLOSURE_NOTE_LENGTH;
 }
 
 export function validateClosureEvidenceImages(files: File[]): string {

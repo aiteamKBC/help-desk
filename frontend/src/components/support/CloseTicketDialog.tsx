@@ -8,7 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ClosureEvidencePicker } from "@/components/support/ClosureEvidencePicker";
-import { closureEvidenceRequirement, meetsClosureEvidenceRequirement } from "@/lib/closureEvidence";
+import { closureEvidenceRequirement, getClosureNoteLength, meetsClosureEvidenceRequirement, MIN_CLOSURE_NOTE_LENGTH } from "@/lib/closureEvidence";
 
 export interface ClosureNotificationInput {
   send: boolean;
@@ -101,10 +101,15 @@ export function CloseTicketForm({
 
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-6">
           <div className="space-y-2">
-            <Label htmlFor={`close-note-${ticketId}`}>Internal note</Label>
+            <div className="flex items-baseline justify-between gap-3">
+              <Label htmlFor={`close-note-${ticketId}`}>Internal note</Label>
+              <span id={`close-note-count-${ticketId}`} className="text-xs tabular-nums text-muted-foreground">
+                {getClosureNoteLength(note)} / {MIN_CLOSURE_NOTE_LENGTH} characters{images.length ? " (optional)" : " minimum"}
+              </span>
+            </div>
             <Textarea id={`close-note-${ticketId}`} className="min-h-36 resize-y" value={note} onChange={(event) => onNoteChange(event.target.value)}
               placeholder="Describe what you fixed or verified..." disabled={isSaving}
-              aria-describedby={`close-evidence-requirement-${ticketId}`} />
+              aria-describedby={`close-evidence-requirement-${ticketId} close-note-count-${ticketId}`} />
             <p id={`close-evidence-requirement-${ticketId}`} className="text-sm font-medium">{closureEvidenceRequirement}</p>
             <p className="text-xs text-muted-foreground">Visible to support staff only. It is never copied into the email.</p>
           </div>
