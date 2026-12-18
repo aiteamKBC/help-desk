@@ -88,7 +88,7 @@ class TicketOwnershipTests(SimpleTestCase):
         self.ticket["assigned_agent_id"] = 4
         self.ticket["assigned_agent_name"] = "Khaled"
         self.ticket["metadata"] = {"assigned_agent_record": {"id": 4, "email": "khaled@example.com", "assignedAt": "2026-11-06T10:00:00Z"}}
-        self.update({"status": "Closed", "statusReason": "Closed via Agent", "note": "Resolved and verified by the operator."})
+        self.update({"status": "Closed", "statusReason": "Closed via Agent", "note": "Resolved and verified by the operator in the support workspace."})
         values = next(call.args[1] for call in self.cursor.execute.call_args_list if "UPDATE tickets" in call.args[0])
         metadata = self.saved_metadata(values)
         self.assertEqual(values[2], 4)
@@ -133,15 +133,27 @@ class TicketOwnershipTests(SimpleTestCase):
                 self.ticket.update(assigned_team="Ai Team", assigned_agent_id=9, status="Open",
                                    learner_id=None, metadata={"source": "lms_montage_server"})
                 self.update({"status": "Closed", "statusReason": "Closed via Agent",
-                             "note": "Repaired and confirmed protected playback."})
+                             "note": "Repaired and confirmed protected playback in the LMS and Quality."})
                 values = next(call.args[1] for call in self.cursor.execute.call_args_list if "UPDATE tickets" in call.args[0])
                 self.assertEqual(values[2], 9)
                 self.assertEqual(self.saved_metadata(values)["resolved_by"]["id"], operator)
 
+    def test_montage_reports_keep_chat_disabled_during_state_changes(self):
+        for status in ("Open", "Pending", "Closed", "Open"):
+            with self.subTest(status=status):
+                metadata, fields = services.build_ticket_state_persistence(
+                    {"source": "lms_montage_server", "recommended_operator_id": 9},
+                    {**self.ticket, "learner_id": None, "conversation_id": None, "assigned_team": "Ai Team",
+                     "status": status, "status_reason": "", "can_show_conversation": True})
+                self.assertFalse(fields["can_show_conversation"])
+                self.assertFalse(fields["can_receive_chat"])
+                self.assertEqual(metadata["recommended_operator_id"], 9)
+                self.assertEqual(metadata["source"], "lms_montage_server")
+
     def test_no_closure_mail_to_a_server(self):
         self.ticket.update(assigned_team="Ai Team", learner_id=None, metadata={"source": "lms_montage_server"})
         with self.assertRaises(services.ApiError) as caught:
-            self.update({"status": "Closed", "note": "Repaired and verified all outputs.",
+            self.update({"status": "Closed", "note": "Repaired and verified all outputs with an authorised account.",
                          "closureNotification": {"send": True, "message": "Done"}})
         self.assertEqual(caught.exception.status_code, 400)
         self.cursor.execute.assert_not_called()
