@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { SupportProvider } from "@/context/SupportContext";
 import { buildCoverageInquiry, parseCoverageInquiry } from "@/lib/coverageSupport";
 import InquiryDetails from "@/pages/support/InquiryDetails";
+import SupportOptions from "@/pages/support/SupportOptions";
 
 const supportStorageKey = "kbc-support-state-v2";
 
@@ -413,7 +414,10 @@ describe("InquiryDetails", () => {
     ]);
   });
 
-  it("submits AI Team tickets directly with the person details", async () => {
+  it.each([
+    ["with a contact email", "contact@example.com"],
+    ["without a contact email", ""],
+  ])("submits AI Team tickets %s", async (_scenario, email) => {
     window.localStorage.setItem(
       supportStorageKey,
       JSON.stringify({
@@ -431,20 +435,25 @@ describe("InquiryDetails", () => {
     render(
       <MemoryRouter initialEntries={["/support/inquiry"]}>
         <SupportProvider>
-          <InquiryDetails />
+          <Routes>
+            <Route path="/support/inquiry" element={<InquiryDetails />} />
+            <Route path="/support/options" element={<SupportOptions />} />
+            <Route path="/support/status" element={<div>Ticket status</div>} />
+          </Routes>
           <LocationProbe />
         </SupportProvider>
       </MemoryRouter>,
     );
 
-    fireEvent.change(screen.getByLabelText("Person name"), { target: { value: "Khaled Ashraf" } });
-    fireEvent.change(screen.getByLabelText("Person email"), { target: { value: "khaled.ashraf@kentbusinesscollege.com" } });
-
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /submit ticket/i })).toBeEnabled();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: /submit ticket/i }));
+    fireEvent.change(screen.getByLabelText("Person name"), { target: { value: "Team contact" } });
+    const emailInput = screen.getByLabelText("Person email (optional)");
+    const submitButton = screen.getByRole("button", { name: /^submit ticket$/i });
+    fireEvent.change(emailInput, { target: { value: "invalid-email" } });
+    expect(submitButton).toBeDisabled();
+    fireEvent.change(emailInput, { target: { value: email } });
+    expect(submitButton).toBeEnabled();
+    fireEvent.click(submitButton);
+    fireEvent.click(await screen.findByRole("button", { name: /submit ticket directly/i }));
 
     await waitFor(() => {
       expect(globalThis.fetch).toHaveBeenCalledWith(
@@ -466,7 +475,7 @@ describe("InquiryDetails", () => {
     const createCall = vi.mocked(globalThis.fetch).mock.calls.find(([input]) => String(input) === "/api/tickets");
     const formData = createCall?.[1]?.body as FormData;
     expect(formData.get("technicalSubcategory")).toBe("AI Team");
-    expect(formData.get("aiTeamPersonName")).toBe("Khaled Ashraf");
-    expect(formData.get("aiTeamPersonEmail")).toBe("khaled.ashraf@kentbusinesscollege.com");
+    expect(formData.get("aiTeamPersonName")).toBe("Team contact");
+    expect(formData.get("aiTeamPersonEmail")).toBe(email);
   });
 });

@@ -131,6 +131,7 @@ describe("Support flow — status step after back-navigation", () => {
       expect(screen.getAllByText("Pending").length).toBeGreaterThan(0);
     });
     expect(screen.queryByText("Completed")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add another ticket" })).not.toBeInTheDocument();
 
     // Pure navigation: click step 2 (Inquiry).
     fireEvent.click(stepButtonByLabel("Inquiry"));
@@ -146,6 +147,31 @@ describe("Support flow — status step after back-navigation", () => {
     });
     // The bug: this used to flip to "Completed". It must not.
     expect(screen.queryByText("Completed")).not.toBeInTheDocument();
+  });
+
+  it("starts a blank inquiry for the same requester when the ticket closes", async () => {
+    seedTicket({ canSubmitForLearner: true });
+    stubFetch({ status: "Closed", statusReason: "Resolved", chatState: "closed" });
+
+    renderFlow();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add another ticket" }));
+    expect(await screen.findByRole("heading", { name: /support inquiry/i })).toBeInTheDocument();
+
+    const savedState = JSON.parse(window.localStorage.getItem(supportStorageKey) || "{}");
+    expect(savedState.ticket).toMatchObject({
+      email: "repro@example.com",
+      learnerName: "Repro Learner",
+      requesterSource: "microsoft_entra",
+      canSubmitForLearner: true,
+      id: "",
+      status: "Open",
+      statusReason: "",
+      isQuickTicket: false,
+      subject: "",
+      technicalSubcategory: "",
+      inquiry: "",
+    });
   });
 
   it("does NOT mark the final step Completed when a Pending ticket carries a stale booking summary", async () => {

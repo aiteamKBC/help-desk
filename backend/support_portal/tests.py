@@ -2187,6 +2187,12 @@ class SupportSessionValidationTests(SimpleTestCase):
         notify_operations_team.assert_not_called()
 
     def test_create_ticket_routes_ai_team_ticket_and_stores_person_details(self):
+        self.assert_ai_team_ticket_routes_with_contact_email("Khaled.Ashraf@KentBusinessCollege.com")
+
+    def test_create_ticket_routes_ai_team_ticket_without_contact_email(self):
+        self.assert_ai_team_ticket_routes_with_contact_email("")
+
+    def assert_ai_team_ticket_routes_with_contact_email(self, contact_email):
         requester = {
             "email": "learner@example.com",
             "role": "user",
@@ -2241,7 +2247,7 @@ class SupportSessionValidationTests(SimpleTestCase):
                     "subject": "AI Team access issue",
                     "inquiry": "The AI Team member cannot access their workspace.",
                     "aiTeamPersonName": "Khaled Ashraf",
-                    "aiTeamPersonEmail": "Khaled.Ashraf@KentBusinessCollege.com",
+                    "aiTeamPersonEmail": contact_email,
                     "evidence": [],
                 }
             )
@@ -2249,7 +2255,7 @@ class SupportSessionValidationTests(SimpleTestCase):
         self.assertEqual(response["ticket"]["technicalSubcategory"], "AI Team")
         self.assertEqual(response["ticket"]["assignedTeam"], services.ASSIGNED_TEAM_AI_TEAM)
         self.assertEqual(response["ticket"]["aiTeamPersonName"], "Khaled Ashraf")
-        self.assertEqual(response["ticket"]["aiTeamPersonEmail"], "khaled.ashraf@kentbusinesscollege.com")
+        self.assertEqual(response["ticket"]["aiTeamPersonEmail"], contact_email.lower())
 
         ticket_insert_call = next(
             call for call in cursor.execute.call_args_list
@@ -2261,7 +2267,7 @@ class SupportSessionValidationTests(SimpleTestCase):
             ticket_metadata[services.AI_TEAM_REQUEST_METADATA_KEY],
             {
                 "personName": "Khaled Ashraf",
-                "personEmail": "khaled.ashraf@kentbusinesscollege.com",
+                "personEmail": contact_email.lower(),
             },
         )
 
@@ -11751,6 +11757,25 @@ class AgentQueueTests(SimpleTestCase):
         self.assertEqual(queue_ai_team_submitted.call_args.kwargs["status_reason"], services.STATUS_REASON_QUICK_TICKET)
         queue_submitted.assert_not_called()
         queue_closed.assert_not_called()
+
+    def test_ai_team_ticket_without_contact_email_skips_person_notification(self):
+        ticket = {
+            "technical_subcategory": services.TECHNICAL_SUBCATEGORY_AI_TEAM,
+            "metadata": {
+                services.AI_TEAM_REQUEST_METADATA_KEY: {
+                    "personName": "Team contact",
+                    "personEmail": "",
+                },
+            },
+        }
+
+        self.assertFalse(services.should_notify_ai_team_ticket_submitted(
+            ticket,
+            previous_status="Open",
+            previous_status_reason="",
+            next_status="Pending",
+            next_status_reason=services.STATUS_REASON_QUICK_TICKET,
+        ))
 
     def test_build_support_notification_webhook_payload_includes_ai_team_person(self):
         ticket = {

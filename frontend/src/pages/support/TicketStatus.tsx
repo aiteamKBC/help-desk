@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowLeft, CalendarCheck, CheckCircle2, ExternalLink, MessageSquare, Send } from "lucide-react";
+import { ArrowLeft, CalendarCheck, CheckCircle2, ExternalLink, MessageSquare, Plus, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -43,7 +43,7 @@ const getDisplayedTicketStatus = (status: unknown, statusReason: unknown) => {
 const TicketStatus = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { ticket, bookingSummary, updateTicket, setBookingSummary, clearBookingSummary } = useSupport();
+  const { ticket, bookingSummary, updateTicket, setBookingSummary, clearBookingSummary, startNewTicket } = useSupport();
 
   useEffect(() => {
     const urlTicket = searchParams.get("ticket");
@@ -468,6 +468,19 @@ const TicketStatus = () => {
         ) : null}
 
         <div className="mt-6 flex flex-wrap justify-center gap-3">
+          {ticket.id && ticket.email && ticket.status === "Closed" ? (
+            <Button
+              onClick={() => {
+                startNewTicket();
+                navigate("/support/inquiry", { replace: true });
+              }}
+              disabled={isSendingConversationMessage || isCancellingMeeting}
+              className="gradient-primary border-0"
+            >
+              <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
+              Add another ticket
+            </Button>
+          ) : null}
           {bookingSummary?.meetingJoinUrl ? (
             <Button variant="outline" onClick={() => window.open(bookingSummary.meetingJoinUrl || "", "_blank", "noopener,noreferrer")}>
               Open Teams Meeting

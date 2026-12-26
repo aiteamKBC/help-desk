@@ -424,6 +424,17 @@ export const SupportProvider = ({ children }: { children: ReactNode }) => {
   const updateTicket = (patch: Partial<Ticket>) =>
     setTicketState((currentTicket) => normalizeTicketState({ ...currentTicket, ...patch }));
   const clearBookingSummary = () => setBookingSummary(null);
+  const startNewTicket = () => {
+    setTicketState(({ learnerName, email, requesterRole, requesterSource, canSubmitForLearner }) => ({
+      ...defaultTicket,
+      learnerName,
+      email,
+      requesterRole,
+      requesterSource,
+      canSubmitForLearner,
+    }));
+    clearBookingSummary();
+  };
   const resetTicket = () => {
     setTicketState(defaultTicket);
     clearBookingSummary();
@@ -453,7 +464,7 @@ export const SupportProvider = ({ children }: { children: ReactNode }) => {
 
   return (
     <SupportContext.Provider
-      value={{ ticket, bookingSummary, setTicket, updateTicket, setBookingSummary, clearBookingSummary, resetTicket }}
+      value={{ ticket, bookingSummary, setTicket, updateTicket, setBookingSummary, clearBookingSummary, startNewTicket, resetTicket }}
     >
       {children}
     </SupportContext.Provider>

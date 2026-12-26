@@ -236,8 +236,9 @@ const InquiryDetails = () => {
     || (Boolean(selectedSubmittedForLearner) && isValidEmailFormat(trimmedSubmittedForNotificationEmail));
   const trimmedAiTeamPersonName = aiTeamPersonName.trim();
   const trimmedAiTeamPersonEmail = aiTeamPersonEmail.trim();
+  const isAiTeamPersonEmailValid = !trimmedAiTeamPersonEmail || isValidEmailFormat(trimmedAiTeamPersonEmail);
   const hasValidAiTeamContact = !isAiTeamFlow
-    || (Boolean(trimmedAiTeamPersonName) && isValidEmailFormat(trimmedAiTeamPersonEmail));
+    || (Boolean(trimmedAiTeamPersonName) && isAiTeamPersonEmailValid);
   const hasSubject = subject.trim().length > 0;
   const canSubmit = !isReadOnlyReview && (isCoverageFlow
     ? Boolean(
@@ -1112,7 +1113,7 @@ const InquiryDetails = () => {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="ai-team-person-email">Person email</Label>
+                  <Label htmlFor="ai-team-person-email">Person email (optional)</Label>
                   <Input
                     id="ai-team-person-email"
                     type="email"

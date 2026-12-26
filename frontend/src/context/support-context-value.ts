@@ -8,6 +8,7 @@ export interface SupportContextValue {
   updateTicket: (patch: Partial<Ticket>) => void;
   setBookingSummary: (booking: BookingSummary | null) => void;
   clearBookingSummary: () => void;
+  startNewTicket: () => void;
   resetTicket: () => void;
 }
 

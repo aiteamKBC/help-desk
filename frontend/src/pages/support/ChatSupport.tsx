@@ -362,7 +362,7 @@ function formatSupportSessionDetails(dateValue: string, timeValue: string) {
 const ChatSupport = () => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { ticket, bookingSummary, setTicket, updateTicket, setBookingSummary, clearBookingSummary } = useSupport();
+  const { ticket, bookingSummary, startNewTicket, updateTicket, setBookingSummary, clearBookingSummary } = useSupport();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [bookingOpen, setBookingOpen] = useState(false);
@@ -1348,34 +1348,7 @@ const ChatSupport = () => {
       return;
     }
 
-    setTicket({
-      id: "",
-      learnerName: ticket.learnerName,
-      email: ticket.email,
-      requesterRole: ticket.requesterRole,
-      requesterSource: ticket.requesterSource,
-      canSubmitForLearner: ticket.canSubmitForLearner,
-      category: "",
-      technicalSubcategory: "",
-      subject: "",
-      inquiry: "",
-      aiTeamPersonName: "",
-      aiTeamPersonEmail: "",
-      coverageSessions: [],
-      submittedForLearner: null,
-      notifySubmittedForLearner: false,
-      evidence: [],
-      status: "Open",
-      statusReason: "",
-      assignedAgentId: null,
-      assignedTeam: "Unassigned",
-      slaStatus: "Pending Review",
-      createdAt: "",
-      chatState: "open",
-      liveChatRequested: false,
-      chatHistory: [],
-    });
-    clearBookingSummary();
+    startNewTicket();
     navigate("/support/inquiry");
   };
 

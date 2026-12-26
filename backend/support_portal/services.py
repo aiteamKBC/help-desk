@@ -3775,15 +3775,13 @@ def normalize_ai_team_request_payload(payload: dict[str, Any], technical_subcate
 
     person_name = sanitize_text(payload.get("aiTeamPersonName"))
     person_email = normalize_email(payload.get("aiTeamPersonEmail"))
-    # A person contact is optional: staff designate a specific person (the
-    # classic "AI Team request"), while a learner's Tech team ticket carries no
-    # person and simply routes to the Ai Team queue. Only validate when at least
-    # one person field was supplied.
+    # Learner tickets can route to the Ai Team queue without a named contact.
+    # Staff can provide a contact name and optionally an email for notification.
     if not person_name and not person_email:
         return None
     if not person_name:
         raise ApiError(400, "Please enter the AI Team person's name.")
-    if not is_valid_email(person_email):
+    if person_email and not is_valid_email(person_email):
         raise ApiError(400, "Please enter a valid AI Team person email.")
 
     return {
@@ -7384,7 +7382,8 @@ def should_notify_ai_team_ticket_submitted(
     metadata = normalize_json_object(ticket.get("metadata"))
     if metadata.get(AI_TEAM_TICKET_SUBMITTED_NOTIFICATION_SENT_AT_METADATA_KEY):
         return False
-    if not get_ai_team_request(metadata):
+    ai_team_request = get_ai_team_request(metadata)
+    if not ai_team_request or not ai_team_request["personEmail"]:
         return False
 
     was_quick_ticket = sanitize_text(previous_status) == "Pending" and is_quick_ticket_status_reason(previous_status_reason)
