@@ -7674,6 +7674,12 @@ class AdminTicketListPrefilterTests(SimpleTestCase):
 
 
 class AdminTicketUpdateTests(SimpleTestCase):
+    def saved_ticket_metadata(self, cursor):
+        sql, params = next(call.args for call in cursor.execute.call_args_list if "UPDATE tickets" in call.args[0])
+        prefix, marker, _ = sql.partition("metadata = %s::jsonb")
+        self.assertTrue(marker)
+        return json.loads(params[prefix.count("%s")])
+
     def setUp(self):
         # Most tests here target status / reason / chat-state logic, not the actor
         # access gate (which has dedicated coverage elsewhere), and supply no actor.
@@ -7998,7 +8004,7 @@ class AdminTicketUpdateTests(SimpleTestCase):
         self.assertEqual(response, detail)
         update_params = cursor.execute.call_args_list[0].args[1]
         self.assertEqual(update_params[2], 5)
-        updated_metadata = json.loads(update_params[5])
+        updated_metadata = self.saved_ticket_metadata(cursor)
         self.assertEqual(updated_metadata["pending_escalation_notification"]["toAgentId"], 9)
         self.assertEqual(updated_metadata["pending_escalation_notification"]["ticketId"], "KBC-000017")
         self.assertEqual(updated_metadata["pending_escalation_notification"]["note"], "Please review this chat urgently")
@@ -8099,7 +8105,7 @@ class AdminTicketUpdateTests(SimpleTestCase):
             )
 
         self.assertEqual(response, detail)
-        updated_metadata = json.loads(cursor.execute.call_args_list[0].args[1][5])
+        updated_metadata = self.saved_ticket_metadata(cursor)
         self.assertIn("pending_escalation_notification", updated_metadata)
         self.assertEqual(updated_metadata["pending_escalation_notification"]["ticketId"], "KBC-000017")
 
@@ -8334,7 +8340,7 @@ class AdminTicketUpdateTests(SimpleTestCase):
             )
 
         self.assertEqual(response, detail)
-        updated_metadata = json.loads(cursor.execute.call_args_list[0].args[1][5])
+        updated_metadata = self.saved_ticket_metadata(cursor)
         self.assertNotIn("pending_escalation_notification", updated_metadata)
         self.assertIn("latest_escalation_closure", updated_metadata)
         latest_escalation_closure = updated_metadata["latest_escalation_closure"]
@@ -8444,7 +8450,7 @@ class AdminTicketUpdateTests(SimpleTestCase):
             )
 
         self.assertEqual(response, detail)
-        updated_metadata = json.loads(cursor.execute.call_args_list[0].args[1][5])
+        updated_metadata = self.saved_ticket_metadata(cursor)
         latest_escalation_closure = updated_metadata["latest_escalation_closure"]
         self.assertEqual(latest_escalation_closure["fromAgentId"], 5)
         self.assertEqual(latest_escalation_closure["toAgentId"], 9)
@@ -8842,14 +8848,15 @@ class AdminTicketUpdateTests(SimpleTestCase):
             "full_name": "Operations Agent",
             "email": None,
             "account_scope": "staff",
-            "role": "admin",
+            "role": "agent",
             "is_active": True,
-            "metadata": {"legacy_operations_access": True},
+            "metadata": {"team_access_keys": ["operations"]},
         }
 
         with (
             patch.object(services.transaction, "atomic", return_value=nullcontext()),
             patch.object(services, "run_query_one", side_effect=[ticket, target_agent]),
+            patch.object(services, "fetch_optional_account_team_access", return_value=False) as team_access,
         ):
             with self.assertRaises(services.ApiError) as raised_error:
                 services.request_ticket_transfer(
@@ -8857,6 +8864,7 @@ class AdminTicketUpdateTests(SimpleTestCase):
                     {"actorUsername": "omar", "targetAgentId": 9, "reason": "Needs LMS support"},
                 )
 
+        team_access.assert_called_once_with(9, "support")
         self.assertEqual(raised_error.exception.status_code, 400)
         self.assertEqual(raised_error.exception.message, "The selected agent does not receive support tickets.")
 
@@ -9480,22 +9488,24 @@ class AdminTicketUpdateTests(SimpleTestCase):
             patch.object(services, "fetch_admin_ticket_detail", return_value=detail),
             patch.object(services, "queue_quick_ticket_closed_notification") as queue_closed,
         ):
-            response = services.update_admin_ticket(
-                "KBC-000017",
-                {
-                    "status": "Closed",
-                    "statusReason": services.STATUS_REASON_CLOSED_BY_AGENT,
-                    "note": "Verified the requested fix and confirmed it with the requester.",
-                    "actorUsername": "agent",
-                },
-            )
+            payload = {
+                "status": "Closed",
+                "statusReason": services.STATUS_REASON_CLOSED_BY_AGENT,
+                "note": "Verified the requested fix and confirmed it with the requester.",
+                "actorUsername": "agent",
+            }
+            services.update_admin_ticket("KBC-000017", payload)
+            queue_closed.assert_not_called()
+            cursor.execute.reset_mock()
+
+            payload["closureNotification"] = {"send": True, "message": "Your issue was resolved."}
+            response = services.update_admin_ticket("KBC-000017", payload)
 
         self.assertEqual(response, detail)
         queue_closed.assert_called_once()
         self.assertEqual(queue_closed.call_args.kwargs["status"], "Closed")
         self.assertEqual(queue_closed.call_args.kwargs["status_reason"], services.STATUS_REASON_CLOSED_BY_AGENT)
-        update_params = cursor.execute.call_args_list[0].args[1]
-        updated_metadata = json.loads(update_params[5])
+        updated_metadata = self.saved_ticket_metadata(cursor)
         self.assertTrue(updated_metadata[services.QUICK_TICKET_ORIGIN_METADATA_KEY])
         self.assertEqual(cursor.execute.call_args_list[1].args[1][0], "open")
         persist_duration.assert_not_called()
@@ -9533,7 +9543,7 @@ class AdminTicketUpdateTests(SimpleTestCase):
             "email": "omar@example.com",
             "account_scope": "staff",
             "is_active": True,
-            "metadata": {"legacy_support_access": True},
+            "metadata": {"team_access_keys": ["support"]},
         }
         detail = {
             "ticket": {
@@ -9575,7 +9585,16 @@ class AdminTicketUpdateTests(SimpleTestCase):
             17,
             "assignment_changed",
             {"id": 1, "role": "admin", "label": "Support Manager"},
-            {"fromAgentId": 5, "toAgentId": 9, "toAgentName": "Example Agent"},
+            {
+                "fromAgentId": 5,
+                "fromAgentName": ticket["assigned_agent_name"],
+                "fromAgentEmail": None,
+                "toAgentId": 9,
+                "toAgentName": "Example Agent",
+                "toAgentEmail": selected_agent["email"],
+                "assignedAt": ANY,
+                "assignmentSource": "admin",
+            },
         )
 
     def test_update_admin_ticket_allows_learning_plan_assignment_to_operations_receiver(self):
@@ -9611,7 +9630,7 @@ class AdminTicketUpdateTests(SimpleTestCase):
             "email": "ops@example.com",
             "account_scope": "staff",
             "is_active": True,
-            "metadata": {"legacy_operations_access": True},
+            "metadata": {"team_access_keys": ["operations"]},
         }
         detail = {
             "ticket": {
@@ -9653,7 +9672,16 @@ class AdminTicketUpdateTests(SimpleTestCase):
             17,
             "assignment_changed",
             {"id": 1, "role": "admin", "label": "Support Manager"},
-            {"fromAgentId": None, "toAgentId": 12, "toAgentName": "Operations Agent"},
+            {
+                "fromAgentId": None,
+                "fromAgentName": ticket["assigned_agent_name"],
+                "fromAgentEmail": None,
+                "toAgentId": 12,
+                "toAgentName": "Operations Agent",
+                "toAgentEmail": operations_agent["email"],
+                "assignedAt": ANY,
+                "assignmentSource": "admin",
+            },
         )
 
     def test_update_admin_ticket_rejects_learning_plan_assignment_to_support_only_receiver(self):
@@ -9733,7 +9761,7 @@ class AdminTicketUpdateTests(SimpleTestCase):
             "email": "agent@example.com",
             "account_scope": "staff",
             "is_active": True,
-            "metadata": {"legacy_support_access": True},
+            "metadata": {"team_access_keys": ["support"]},
         }
 
         with (
@@ -9928,7 +9956,7 @@ class AdminTicketUpdateTests(SimpleTestCase):
             "email": "omar@example.com",
             "account_scope": "staff",
             "is_active": True,
-            "metadata": {"legacy_support_access": True, "legacy_operations_access": False},
+            "metadata": {"team_access_keys": ["support"]},
         }
         detail = {
             "ticket": {
@@ -10018,7 +10046,7 @@ class AdminTicketUpdateTests(SimpleTestCase):
             "email": "ops@example.com",
             "account_scope": "staff",
             "is_active": True,
-            "metadata": {"legacy_support_access": False, "legacy_operations_access": True},
+            "metadata": {"team_access_keys": ["operations"]},
         }
         detail = {
             "ticket": {
@@ -10064,6 +10092,16 @@ class AdminTicketUpdateTests(SimpleTestCase):
         notify_learning_plan_ticket_transfer.assert_not_called()
 
     def test_agent_team_transfer_cannot_assign_receiver(self):
+        error = self.transfer_with_receiver("agent")
+        self.assertEqual(error.status_code, 403)
+        self.assertEqual(error.message, "Team transfers by agents cannot assign a receiver.")
+
+    def test_admin_team_transfer_still_requires_a_separate_assignment(self):
+        error = self.transfer_with_receiver("admin")
+        self.assertEqual(error.status_code, 400)
+        self.assertEqual(error.message, "Transfer the ticket first, then let a receiving team member claim it.")
+
+    def transfer_with_receiver(self, role):
         ticket = {
             "id": 17,
             "public_id": "KBC-000017",
@@ -10086,11 +10124,11 @@ class AdminTicketUpdateTests(SimpleTestCase):
             "id": 5,
             "username": "omar",
             "full_name": "Example Agent",
-            "role": "agent",
+            "role": role,
             "email": "omar@example.com",
             "account_scope": "staff",
             "is_active": True,
-            "metadata": {"legacy_support_access": True, "legacy_operations_access": False},
+            "metadata": {"team_access_keys": ["support"]},
         }
 
         with (
@@ -10110,8 +10148,7 @@ class AdminTicketUpdateTests(SimpleTestCase):
                     },
                 )
 
-        self.assertEqual(raised_error.exception.status_code, 403)
-        self.assertEqual(raised_error.exception.message, "Team transfers by agents cannot assign a receiver.")
+        return raised_error.exception
 
     def test_update_admin_ticket_notifies_learning_plan_team_on_team_transfer(self):
         ticket = {
@@ -10240,7 +10277,7 @@ class AdminTicketUpdateTests(SimpleTestCase):
         self.assertIsNone(webhook_payload["transfer"]["assignedAgent"]["id"])
         self.assertEqual(webhook_payload["transfer"]["assignedAgent"]["name"], "")
         self.assertEqual(webhook_payload["transfer"]["note"], "Please review the learning plan request.")
-        persisted_metadata = json.loads(update_params[5])
+        persisted_metadata = self.saved_ticket_metadata(cursor)
         self.assertNotIn(services.PENDING_TRANSFER_REQUEST_METADATA_KEY, persisted_metadata)
         self.assertNotIn(services.LATEST_TRANSFER_DECISION_METADATA_KEY, persisted_metadata)
         self.assertEqual(
@@ -10348,7 +10385,7 @@ class AdminTicketUpdateTests(SimpleTestCase):
         notify_learning_plan_ticket_transfer.assert_not_called()
         update_params = cursor.execute.call_args_list[0].args[1]
         self.assertIsNone(update_params[2])
-        persisted_metadata = json.loads(update_params[5])
+        persisted_metadata = self.saved_ticket_metadata(cursor)
         self.assertNotIn("pending_learning_plan_transfer_notification", persisted_metadata)
 
 

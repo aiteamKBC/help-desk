@@ -28,7 +28,7 @@ from django.core import signing
 from django.db import close_old_connections, connection, transaction
 from django.utils import timezone as django_timezone
 
-from . import graph_mail
+from . import graph_mail, lms_quality_events
 from .roles import (
     ACCOUNT_ROLES,
     ACCOUNT_SCOPE_REQUESTER,
@@ -12894,6 +12894,7 @@ def apply_ticket_chat_history_sync(
             ],
         )
 
+    lms_quality_events.status_changed(ticket, status, updated_ticket_metadata)
     if map_conversation_status(status) == "closed":
         persist_conversation_chat_duration(ticket["id"], ticket["conversation_id"], reference_time=persisted_at)
 
@@ -21483,6 +21484,8 @@ def update_admin_ticket(
             ):
                 raise ApiError(403, "You do not have permission to transfer this ticket to another team.")
             if requested_team_changed and has_assigned_agent_input:
+                if actor_role not in ADMIN_ACCESS_ROLES:
+                    raise ApiError(403, "Team transfers by agents cannot assign a receiver.")
                 raise ApiError(400, "Transfer the ticket first, then let a receiving team member claim it.")
             if requested_team_changed and not note:
                 raise ApiError(400, "Add a transfer note before moving this ticket to another team.")
@@ -21829,6 +21832,7 @@ def update_admin_ticket(
             persist_conversation_chat_duration(ticket["id"], ticket["conversation_id"])
 
         if ticket["status"] != next_status:
+            lms_quality_events.status_changed(ticket, next_status, updated_ticket_metadata, team=next_assigned_team)
             insert_history_event(ticket["id"], "status_changed", actor, {"from": ticket["status"], "to": next_status})
 
         if (ticket.get("status_reason") or "") != next_status_reason:
@@ -24281,6 +24285,7 @@ def create_support_session_request(public_id: str, payload: dict[str, Any]) -> d
             notes="Microsoft Teams booking confirmed.",
             metadata_patch=session_request_metadata,
         )
+        lms_quality_events.status_changed(ticket, "Pending", updated_ticket_metadata)
         insert_history_event(
             int(ticket["id"]),
             "support_session_scheduled",
@@ -24498,6 +24503,7 @@ def cancel_support_session_request(public_id: str) -> dict[str, Any]:
                     ],
                 )
 
+        lms_quality_events.status_changed(ticket, "Open", updated_ticket_metadata)
         insert_history_event(
             int(ticket["id"]),
             "support_session_cancelled",
