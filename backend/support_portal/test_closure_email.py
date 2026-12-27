@@ -44,6 +44,7 @@ class ClosureEmailRenderingTests(SimpleTestCase):
         draft = services.get_admin_ticket_closure_email_draft("KBC-000123", {"id": 7})
 
         self.assertTrue(draft["available"])
+        self.assertEqual(draft["maxImageMb"], 5)
         self.assertEqual(
             [recipient["email"] for recipient in draft["recipients"]],
             ["requester@example.com", "learner@example.com"],

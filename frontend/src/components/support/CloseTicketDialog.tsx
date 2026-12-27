@@ -8,7 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ClosureEvidencePicker } from "@/components/support/ClosureEvidencePicker";
-import { closureEvidenceRequirement, getClosureNoteLength, meetsClosureEvidenceRequirement, MIN_CLOSURE_NOTE_LENGTH } from "@/lib/closureEvidence";
+import { closureEvidenceRequirement, getClosureNoteLength, MAX_CLOSURE_EVIDENCE_IMAGE_MB, MAX_DEFAULT_EVIDENCE_IMAGE_MB, meetsClosureEvidenceRequirement, MIN_CLOSURE_NOTE_LENGTH, validateClosureEvidenceImages } from "@/lib/closureEvidence";
 
 export interface ClosureNotificationInput {
   send: boolean;
@@ -19,6 +19,7 @@ export interface ClosureNotificationInput {
 
 interface ClosureEmailDraft {
   available: boolean;
+  maxImageMb?: number;
   recipients: Array<{ type: string; name: string; email: string }>;
   subject: string;
   message: string;
@@ -84,7 +85,8 @@ export function CloseTicketForm({
   }, [open, sendEmail, ticketId]);
 
   const emailReady = !sendEmail || Boolean(draft?.available && subject.trim() && message.trim());
-  const canClose = meetsClosureEvidenceRequirement(trimmedNote, images) && emailReady;
+  const maxImageMb = sendEmail && draft ? (draft.maxImageMb ?? MAX_DEFAULT_EVIDENCE_IMAGE_MB) : MAX_CLOSURE_EVIDENCE_IMAGE_MB;
+  const canClose = meetsClosureEvidenceRequirement(trimmedNote, images) && emailReady && !validateClosureEvidenceImages(images, maxImageMb);
 
   async function confirm() {
     if (isSaving || !canClose) return;
@@ -117,7 +119,7 @@ export function CloseTicketForm({
           {open ? (
             <div className="rounded-2xl border p-4">
               <ClosureEvidencePicker key={ticketId} files={images} onChange={setImages}
-                label="Closure evidence images (optional)" disabled={isSaving}>
+                label="Closure evidence images (optional)" disabled={isSaving} maxImageMb={maxImageMb}>
                 <p className="text-xs text-muted-foreground">Selected images are saved on the ticket and included if you send a closure email.</p>
               </ClosureEvidencePicker>
             </div>

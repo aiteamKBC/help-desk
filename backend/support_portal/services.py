@@ -290,6 +290,7 @@ SUPPORT_NOTIFICATION_RETRY_BACKOFF_SECONDS = (1.0, 4.0, 15.0)
 SUPPORT_NOTIFICATION_ATTACHMENT_DEFAULT_MAX_FILE_BYTES = 8 * 1024 * 1024
 SUPPORT_NOTIFICATION_ATTACHMENT_DEFAULT_MAX_TOTAL_BYTES = 18 * 1024 * 1024
 CLOSURE_EMAIL_IMAGE_MAX_BYTES = 3 * 1024 * 1024
+CLOSURE_EVIDENCE_IMAGE_MAX_BYTES = 5 * 1024 * 1024
 CLOSURE_IMAGE_MAX_FILES = 5
 CLOSURE_IMAGE_MAX_TOTAL_BYTES = 10 * 1024 * 1024
 MIN_CLOSURE_NOTE_LENGTH = 50
@@ -875,10 +876,10 @@ def store_uploaded_ticket_attachments(ticket_public_id: str, uploaded_files: lis
     return stored_attachments
 
 
-def validate_closure_email_image(uploaded_file: Any) -> None:
+def validate_closure_image(uploaded_file: Any, *, max_bytes: int) -> None:
     file_size = int(getattr(uploaded_file, "size", 0) or 0)
-    if file_size <= 0 or file_size >= CLOSURE_EMAIL_IMAGE_MAX_BYTES:
-        raise ApiError(400, "Choose an image smaller than 3 MB.")
+    if file_size <= 0 or file_size >= max_bytes:
+        raise ApiError(400, f"Choose an image smaller than {max_bytes // (1024 * 1024)} MB.")
 
     file_name = sanitize_support_attachment_name(getattr(uploaded_file, "name", ""))
     extension = Path(file_name).suffix.lower()
@@ -897,13 +898,23 @@ def validate_closure_email_image(uploaded_file: Any) -> None:
         raise ApiError(400, "Choose a valid PNG, JPEG, WebP, or GIF image.")
 
 
-def validate_closure_evidence_images(images: list[Any]) -> None:
+def validate_closure_evidence_images(images: list[Any], *, max_image_bytes: int = CLOSURE_EVIDENCE_IMAGE_MAX_BYTES) -> None:
     if len(images) > CLOSURE_IMAGE_MAX_FILES:
         raise ApiError(400, "Attach up to 5 closure evidence images.")
     if sum(image.size for image in images) > CLOSURE_IMAGE_MAX_TOTAL_BYTES:
         raise ApiError(400, "Closure evidence images must be 10 MB or less in total.")
     for image in images:
-        validate_closure_email_image(image)
+        validate_closure_image(image, max_bytes=max_image_bytes)
+
+
+def uses_direct_graph_notification_delivery() -> bool:
+    return not settings.IS_TESTING and graph_mail.is_graph_mail_configured()
+
+
+def get_closure_email_image_max_bytes() -> int:
+    if uses_direct_graph_notification_delivery():
+        return CLOSURE_EMAIL_IMAGE_MAX_BYTES
+    return CLOSURE_EVIDENCE_IMAGE_MAX_BYTES
 
 
 def store_uploaded_message_attachment(ticket_public_id: str, uploaded_file: Any) -> dict[str, Any]:
@@ -7204,7 +7215,7 @@ def send_support_notification_webhook(
     # payload; n8n stays only as a fallback for deployments without Graph set up.
     # Skipped under the test runner so the webhook-mocking tests keep exercising
     # the webhook transport.
-    if not settings.IS_TESTING and graph_mail.is_graph_mail_configured():
+    if uses_direct_graph_notification_delivery():
         return graph_mail.send_notification_via_graph(payload, attachments=attachments)
 
     # Every attempt carries the same X-Support-Delivery-Key, so a receiver that
@@ -17661,7 +17672,8 @@ def add_ticket_evidence(
         raise ApiError(400, "Add a note or choose an evidence image.")
     if len(note) > 5000:
         raise ApiError(400, f"The {evidence_label} note is too long.")
-    validate_closure_evidence_images(images)
+    max_image_bytes = CLOSURE_EVIDENCE_IMAGE_MAX_BYTES if for_closure else CLOSURE_EMAIL_IMAGE_MAX_BYTES
+    validate_closure_evidence_images(images, max_image_bytes=max_image_bytes)
 
     stored_images: list[dict[str, Any]] = []
     try:
@@ -17768,6 +17780,7 @@ def get_admin_ticket_closure_email_draft(public_id: str, actor: dict[str, Any] |
         "subject": rendered_subject,
         "message": message,
         "previewHtml": preview_html,
+        "maxImageMb": get_closure_email_image_max_bytes() // (1024 * 1024),
     }
 
 
@@ -21346,7 +21359,8 @@ def update_admin_ticket(
     if closure_image_files:
         if requested_status != "Closed":
             raise ApiError(400, "Closure evidence can only be added while closing a ticket.")
-        validate_closure_evidence_images(closure_image_files)
+        max_image_bytes = get_closure_email_image_max_bytes() if send_closure_email else CLOSURE_EVIDENCE_IMAGE_MAX_BYTES
+        validate_closure_evidence_images(closure_image_files, max_image_bytes=max_image_bytes)
 
     if uploaded_documentation_files and requested_documentation is None:
         raise ApiError(400, "Documentation payload is required when uploading documentation attachments.")

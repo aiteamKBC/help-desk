@@ -115,7 +115,7 @@ class ClosureEmailImageTests(SimpleTestCase):
             "learner_name": "Omar Badr", "learner_email": "omar@example.com",
             "assigned_agent_username": None, "assigned_agent_name": None,
         }
-        image = SimpleUploadedFile("steps.png", b"\x89PNG\r\n\x1a\nimage", content_type="image/png")
+        image = SimpleUploadedFile("steps.png", b"\x89PNG\r\n\x1a\n" + b"x" * (4 * 1024 * 1024 - 8), content_type="image/png")
         second_image = SimpleUploadedFile("result.png", b"\x89PNG\r\n\x1a\nsecond", content_type="image/png")
         stored_image = {"name": "steps.png", "mimeType": "image/png", "size": image.size, "storageKey": "KBC-000017/steps.png"}
         stored_second = {"name": "result.png", "mimeType": "image/png", "size": second_image.size, "storageKey": "KBC-000017/result.png"}
@@ -170,7 +170,7 @@ class ClosureEmailImageTests(SimpleTestCase):
             "learner_name": "Omar Badr", "learner_email": "omar@example.com",
             "assigned_agent_username": None, "assigned_agent_name": None,
         }
-        image = SimpleUploadedFile("proof.png", b"\x89PNG\r\n\x1a\nimage", content_type="image/png")
+        image = SimpleUploadedFile("proof.png", b"\x89PNG\r\n\x1a\n" + b"x" * (4 * 1024 * 1024 - 8), content_type="image/png")
         second_image = SimpleUploadedFile("proof-2.png", b"\x89PNG\r\n\x1a\nsecond", content_type="image/png")
         stored_image = {"name": "proof.png", "mimeType": "image/png", "size": image.size, "storageKey": "KBC-000017/proof.png"}
         stored_second = {"name": "proof-2.png", "mimeType": "image/png", "size": second_image.size, "storageKey": "KBC-000017/proof-2.png"}
@@ -256,16 +256,28 @@ class ClosureEmailImageTests(SimpleTestCase):
 
     def test_image_validation_checks_file_contents_and_size(self):
         valid = SimpleUploadedFile("steps.png", b"\x89PNG\r\n\x1a\nimage", content_type="image/png")
-        services.validate_closure_email_image(valid)
+        services.validate_closure_evidence_images([valid])
         self.assertEqual(valid.read(8), b"\x89PNG\r\n\x1a\n")
 
         invalid = SimpleUploadedFile("steps.png", b"not an image", content_type="image/png")
         with self.assertRaisesMessage(services.ApiError, "Choose a valid PNG, JPEG, WebP, or GIF image."):
-            services.validate_closure_email_image(invalid)
+            services.validate_closure_evidence_images([invalid])
 
-        oversized = SimpleUploadedFile("steps.png", b"x" * services.CLOSURE_EMAIL_IMAGE_MAX_BYTES, content_type="image/png")
-        with self.assertRaisesMessage(services.ApiError, "Choose an image smaller than 3 MB."):
-            services.validate_closure_email_image(oversized)
+        oversized = SimpleUploadedFile("steps.png", b"x" * services.CLOSURE_EVIDENCE_IMAGE_MAX_BYTES, content_type="image/png")
+        with self.assertRaisesMessage(services.ApiError, "Choose an image smaller than 5 MB."):
+            services.validate_closure_evidence_images([oversized])
+
+        email_attachment = SimpleUploadedFile("steps.png", b"x" * services.CLOSURE_EMAIL_IMAGE_MAX_BYTES, content_type="image/png")
+        with (
+            override_settings(IS_TESTING=False),
+            patch.object(graph_mail, "is_graph_mail_configured", return_value=True),
+            self.assertRaisesMessage(services.ApiError, "Choose an image smaller than 3 MB."),
+        ):
+            services.update_admin_ticket(
+                "KBC-000017",
+                {"status": "Closed", "closureNotification": {"send": True, "message": "Resolved"}},
+                closure_images=[email_attachment],
+            )
 
     def test_closed_notification_passes_image_to_delivery(self):
         ticket = {"id": 1, "public_id": "KBC-000001", "learner_name": "Ayman", "learner_email": "ayman@example.com", "status": "Closed"}

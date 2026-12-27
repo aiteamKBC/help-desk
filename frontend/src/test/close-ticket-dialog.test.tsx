@@ -8,6 +8,7 @@ it("keeps email off by default and only loads the editable draft after opt-in", 
     subject: "Your support ticket KBC-1 has been closed",
     message: "Default closure message",
     previewHtml: "<html></html>",
+    maxImageMb: 5,
   }), { status: 200, headers: { "Content-Type": "application/json" } }));
   const onConfirm = vi.fn(async () => true);
 
@@ -21,12 +22,15 @@ it("keeps email off by default and only loads the editable draft after opt-in", 
   fireEvent.click(toggle);
   expect(await screen.findByDisplayValue("Default closure message")).toBeInTheDocument();
   fireEvent.change(screen.getByDisplayValue("Default closure message"), { target: { value: "Custom resolution" } });
+  const image = new File([new Uint8Array(4 * 1024 * 1024)], "resolution.png", { type: "image/png" });
+  fireEvent.change(screen.getByLabelText("Closure evidence images (optional)"), { target: { files: [image] } });
   fireEvent.click(screen.getByRole("button", { name: "Close ticket & queue email" }));
 
   await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({
     send: true,
     subject: "Your support ticket KBC-1 has been closed",
     message: "Custom resolution",
+    images: [image],
   }));
   fetchMock.mockRestore();
 });
@@ -37,14 +41,22 @@ it("adds selected and dropped images, previews them, and removes one before emai
     recipients: [{ type: "requester", name: "Ayman", email: "ayman@example.com" }],
     subject: "Ticket closed",
     message: "Here is the fix",
+    maxImageMb: 3,
   }), { status: 200, headers: { "Content-Type": "application/json" } }));
   const onConfirm = vi.fn(async () => true);
   render(<CloseTicketDialog open onOpenChange={() => {}} ticketId="KBC-1" note="Resolved"
     onNoteChange={() => {}} isSaving={false} onConfirm={onConfirm} />);
 
-  fireEvent.click(screen.getByRole("switch", { name: "Send closure email" }));
-  const input = await screen.findByLabelText("Closure evidence images (optional)");
+  const input = screen.getByLabelText("Closure evidence images (optional)");
   expect(input).toHaveAttribute("multiple");
+  const large = new File([new Uint8Array(4 * 1024 * 1024)], "large.png", { type: "image/png" });
+  fireEvent.change(input, { target: { files: [large] } });
+  expect(screen.getByRole("button", { name: "Close ticket without email" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("switch", { name: "Send closure email" }));
+  await screen.findByDisplayValue("Here is the fix");
+  expect(screen.getByRole("alert")).toHaveTextContent("Each image must be smaller than 3 MB.");
+  expect(screen.getByRole("button", { name: "Close ticket & queue email" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Remove large.png" }));
   const first = new File(["image one"], "steps.png", { type: "image/png" });
   const second = new File(["image two"], "result.png", { type: "image/png" });
   const third = new File(["image three"], "extra.png", { type: "image/png" });

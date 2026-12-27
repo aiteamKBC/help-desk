@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 
 import { ClipboardPaste, Expand, ImagePlus, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EvidenceImagePreview } from "@/components/support/EvidenceImagePreview";
-import { closureImageAccept, validateClosureEvidenceImages } from "@/lib/closureEvidence";
+import { closureImageAccept, MAX_DEFAULT_EVIDENCE_IMAGE_MB, validateClosureEvidenceImages } from "@/lib/closureEvidence";
 import { cn } from "@/lib/utils";
 
 const clipboardImageExtensions: Record<string, string> = {
@@ -41,13 +41,14 @@ function EvidencePreviewButton({ file, disabled, onPreview }: {
   );
 }
 
-export function ClosureEvidencePicker({ files, onChange, label, disabled, focusOnMount, children, dropZoneLabel = "Closure image drop zone" }: {
+export function ClosureEvidencePicker({ files, onChange, label, disabled, focusOnMount, children, maxImageMb = MAX_DEFAULT_EVIDENCE_IMAGE_MB, dropZoneLabel = "Closure image drop zone" }: {
   files: File[];
   onChange: (files: File[]) => void;
   label: string;
   disabled: boolean;
   focusOnMount?: boolean;
   children?: ReactNode;
+  maxImageMb?: number;
   dropZoneLabel?: string;
 }) {
   const id = useId();
@@ -56,9 +57,11 @@ export function ClosureEvidencePicker({ files, onChange, label, disabled, focusO
   const dropZone = useRef<HTMLDivElement>(null);
   const pasteCount = useRef(0);
   const [dragging, setDragging] = useState(false);
-  const [error, setError] = useState("");
+  const [uploadError, setUploadError] = useState<{ message: string; maxImageMb: number }>();
   const [preview, setPreview] = useState<{ file: File; src: string } | null>(null);
   const previewTrigger = useRef<HTMLButtonElement | null>(null);
+  const error = validateClosureEvidenceImages(files, maxImageMb)
+    || (uploadError?.maxImageMb === maxImageMb ? uploadError.message : "");
 
   useEffect(() => {
     if (focusOnMount) dropZone.current?.focus();
@@ -67,10 +70,10 @@ export function ClosureEvidencePicker({ files, onChange, label, disabled, focusO
   const addFiles = useCallback((added: File[]) => {
     if (disabled || !added.length) return;
     const selection = [...files, ...added];
-    const validationError = validateClosureEvidenceImages(selection);
-    setError(validationError);
+    const validationError = validateClosureEvidenceImages(selection, maxImageMb);
+    setUploadError(validationError ? { message: validationError, maxImageMb } : undefined);
     if (!validationError) onChange(selection);
-  }, [disabled, files, onChange]);
+  }, [disabled, files, maxImageMb, onChange]);
 
   useEffect(() => {
     if (disabled) return;
@@ -136,7 +139,7 @@ export function ClosureEvidencePicker({ files, onChange, label, disabled, focusO
         <Button type="button" size="sm" className="mt-1 gap-2" onClick={() => input.current?.click()} disabled={disabled}>
           <Upload className="size-4" aria-hidden="true" /> Upload images
         </Button>
-        <p id={`${id}-help`} className="text-xs text-muted-foreground">Up to 5 PNG, JPEG, WebP or GIF images. Under 3 MB each, 10 MB total.</p>
+        <p id={`${id}-help`} className="text-xs text-muted-foreground">Up to 5 PNG, JPEG, WebP or GIF images. Under {maxImageMb} MB each, 10 MB total.</p>
       </div>
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       {files.length ? (
@@ -154,7 +157,7 @@ export function ClosureEvidencePicker({ files, onChange, label, disabled, focusO
                 <Button type="button" variant="ghost" size="icon" onClick={() => {
                   onChange(files.filter((_, position) => position !== index));
                   if (preview?.file === file) setPreview(null);
-                  setError("");
+                  setUploadError(undefined);
                 }} disabled={disabled} aria-label={`Remove ${file.name}`} className="size-8 shrink-0">
                   <X className="size-4" aria-hidden="true" />
                 </Button>

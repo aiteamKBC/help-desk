@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ClosureEvidencePicker } from "@/components/support/ClosureEvidencePicker";
+import { MAX_CLOSURE_EVIDENCE_IMAGE_MB } from "@/lib/closureEvidence";
 import { getClosureEmailStatus } from "@/lib/closureEmail";
 
 interface ClosureHistoryItem {
@@ -162,7 +163,7 @@ export function TicketClosureDetailsDialog({ ticketId, onClose, loadTicket, onVi
                   event.preventDefault();
                   void saveEvidence();
                 }}>
-                  <ClosureEvidencePicker files={images} onChange={setImages} label="Evidence images" disabled={saving} focusOnMount>
+                  <ClosureEvidencePicker files={images} onChange={setImages} label="Evidence images" disabled={saving} focusOnMount maxImageMb={MAX_CLOSURE_EVIDENCE_IMAGE_MB}>
                     <div className="space-y-1.5">
                       <Label htmlFor="closed-ticket-evidence-note">Evidence note (optional)</Label>
                       <Textarea id="closed-ticket-evidence-note" value={note} maxLength={5000} disabled={saving}
