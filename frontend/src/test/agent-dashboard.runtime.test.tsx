@@ -491,6 +491,111 @@ function buildRuntimeTicketDetail(ticketId: string) {
 }
 
 describe("AgentDashboard runtime", () => {
+  it("can mark an eligible ticket fixed while keeping direct close available", async () => {
+    const base = buildRuntimeTicketDetail("KBC-000001");
+    const note = "Reset the account and verified that the learner can sign in again.";
+    const resolutionReview = {
+      id: "review-1", state: "pending", reviewerId: 78, reviewerName: "Aya Khater",
+      fixedByName: "Ayman Badewi", fixedAt: "2026-06-14T10:00:00Z", note, attachmentIds: [],
+    };
+    let ticket = {
+      ...base.ticket, email: "aya.khater@kentbusinesscollege.com", canRequestResolutionReview: true,
+      resolutionReview: null as typeof resolutionReview | null,
+    };
+    const originalFetch = globalThis.fetch;
+    const writes: unknown[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/admin/tickets/KBC-000001" && init?.method === "PATCH") {
+        writes.push(JSON.parse(String(init.body)));
+        ticket = { ...ticket, canRequestResolutionReview: false, resolutionReview };
+        return Response.json({ ...base, ticket });
+      }
+      if (url.startsWith("/api/admin/tickets") && !url.includes("/metrics")) return Response.json({ tickets: [ticket] });
+      return originalFetch(input, init);
+    }) as typeof fetch;
+    render(<MemoryRouter initialEntries={["/admin"]}><AgentDashboard /></MemoryRouter>);
+
+    const trigger = await screen.findByRole("button", { name: "Change status for KBC-000001" });
+    fireEvent.click(trigger);
+    expect(screen.getByRole("button", { name: /^Closed$/ })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Mark as fixed" }));
+    const dialog = await screen.findByRole("dialog", { name: /Mark as fixed/ });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Fix note" }), { target: { value: note } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mark as fixed" }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Change status for KBC-000001" })).toHaveTextContent("Fixed"));
+    expect(writes).toEqual([{ resolutionReviewAction: "request", note }]);
+    expect(screen.getByText("Awaiting review by Aya Khater")).toBeInTheDocument();
+  });
+
+  it.each(["approve", "return"] as const)("lets Aya %s a ticket from her review queue", async (action) => {
+    setRuntimeAdminSession({ id: 78, username: "aya.khater", fullName: "Aya Khater", email: "aya.khater@kentbusinesscollege.com" });
+    const base = buildRuntimeTicketDetail("KBC-000001");
+    const note = "Reset the account and verified that the learner can sign in again.";
+    const resolutionReview = {
+      id: "review-1", state: "pending", reviewerId: 78, reviewerName: "Aya Khater", fixedByName: "Ayman Badewi",
+      fixedAt: "2026-06-14T10:00:00Z", note, attachmentIds: [], returnReason: "",
+    };
+    let detail = {
+      ...base,
+      ticket: {
+        ...base.ticket,
+        resolutionReview: resolutionReview as typeof resolutionReview | null,
+      },
+    };
+    const originalFetch = globalThis.fetch;
+    const writes: unknown[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/admin/tickets/KBC-000001") {
+        if (init?.method === "PATCH") {
+          const body = JSON.parse(String(init.body));
+          writes.push(body);
+          detail = {
+            ...detail,
+            ticket: {
+              ...detail.ticket,
+              status: action === "approve" ? "Closed" : detail.ticket.status,
+              resolutionReview: action === "return" && detail.ticket.resolutionReview
+                ? { ...detail.ticket.resolutionReview, state: "returned", returnReason: body.note }
+                : null,
+            },
+          };
+        }
+        return Response.json(detail);
+      }
+      if (url.startsWith("/api/admin/notifications")) {
+        return Response.json({ notifications: [], resolutionReviewQueue: [{ ticketId: "KBC-000001", subject: "Login issue", reviewId: "review-1" }] });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+    render(<MemoryRouter initialEntries={["/admin"]}><AgentDashboard /></MemoryRouter>);
+
+    const queue = await screen.findByRole("button", { name: "Awaiting my review (1)" });
+    fireEvent.keyDown(queue, { key: "Enter" });
+    const item = await screen.findByRole("menuitem", { name: /KBC-000001.*Login issue/ });
+    fireEvent.click(item);
+    expect(await screen.findByText(note)).toBeVisible();
+    if (action === "approve") {
+      fireEvent.click(screen.getByRole("button", { name: /^Approve & close$/ }));
+      fireEvent.click(await screen.findByRole("button", { name: "Approve & close without email" }));
+      await waitFor(() => expect(writes).toEqual([expect.objectContaining({
+        status: "Closed", resolutionReviewAction: "approve", resolutionReviewId: "review-1",
+      })]));
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "Send back" }));
+      const dialog = await screen.findByRole("dialog", { name: /Send back/ });
+      fireEvent.change(within(dialog).getByRole("textbox", { name: "Return reason" }), { target: { value: "Learner still cannot log in." } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Send back" }));
+      await waitFor(() => expect(writes).toEqual([{
+        resolutionReviewAction: "return", resolutionReviewId: "review-1", note: "Learner still cannot log in.",
+      }]));
+      expect(await screen.findByText("Learner still cannot log in.")).toBeVisible();
+    }
+    expect(await screen.findByText("Awaiting my review (0)")).toBeInTheDocument();
+  });
+
   it("claims an unassigned ticket only after the explicit claim action", async () => {
     let detail = buildRuntimeTicketDetail("KBC-000001");
     detail = { ...detail, ticket: { ...detail.ticket, assignedAgentId: null, assignedAgentName: "Unassigned", assignedAgentUsername: "" } };

@@ -294,6 +294,7 @@ CLOSURE_EVIDENCE_IMAGE_MAX_BYTES = 5 * 1024 * 1024
 CLOSURE_IMAGE_MAX_FILES = 5
 CLOSURE_IMAGE_MAX_TOTAL_BYTES = 10 * 1024 * 1024
 MIN_CLOSURE_NOTE_LENGTH = 50
+RESOLUTION_REVIEW_METADATA_KEY = "resolution_review"
 SUPPORT_NOTIFICATION_HISTORY_EVENTS = {
     SUPPORT_NOTIFICATION_EVENT_LEARNER_CREATED: ("submitted_for_learner_created_email_sent", "submitted_for_learner_created_email_failed"),
     SUPPORT_NOTIFICATION_EVENT_LEARNER_CLOSED: ("submitted_for_learner_closed_email_sent", "submitted_for_learner_closed_email_failed"),
@@ -905,6 +906,37 @@ def validate_closure_evidence_images(images: list[Any], *, max_image_bytes: int 
         raise ApiError(400, "Closure evidence images must be 10 MB or less in total.")
     for image in images:
         validate_closure_image(image, max_bytes=max_image_bytes)
+
+
+def get_ticket_resolution_review(ticket: dict[str, Any]) -> dict[str, Any]:
+    return normalize_json_object(normalize_json_object(ticket.get("metadata")).get(RESOLUTION_REVIEW_METADATA_KEY))
+
+
+def ticket_is_awaiting_resolution_review(ticket: dict[str, Any]) -> bool:
+    return get_ticket_resolution_review(ticket).get("state") == "pending"
+
+
+def is_resolution_review_requester(email: Any) -> bool:
+    pilot_email = normalize_email(settings.SUPPORT_RESOLUTION_REVIEW_EMAIL)
+    return bool(pilot_email and normalize_email(email) == pilot_email)
+
+
+def ticket_can_request_resolution_review(ticket: dict[str, Any]) -> bool:
+    return (
+        ticket.get("status") in {"Open", "Pending"}
+        and not normalize_bool(ticket.get("is_archived"))
+        and not is_coverage_ticket_record(ticket)
+        and is_resolution_review_requester(ticket.get("learner_email"))
+        and not ticket_is_awaiting_resolution_review(ticket)
+        and not get_pending_transfer_request(ticket.get("metadata"))
+    )
+
+
+def require_resolution_reviewer(review: dict[str, Any], actor: dict[str, Any], review_id: str) -> None:
+    if review.get("state") != "pending" or review.get("id") != review_id:
+        raise ApiError(409, "This resolution review has changed. Refresh the ticket and try again.")
+    if not actor_has_admin_dashboard_access(actor) or review.get("reviewerId") != actor.get("id"):
+        raise ApiError(403, "Only the assigned reviewer can decide this resolution review.")
 
 
 def uses_direct_graph_notification_delivery() -> bool:
@@ -11037,6 +11069,8 @@ def serialize_ticket_summary(row: dict[str, Any]) -> dict[str, Any]:
         "inquiryPreview": sanitize_text(row.get("inquiry")),
         "status": row["status"],
         "statusReason": row.get("status_reason") or "",
+        "canRequestResolutionReview": ticket_can_request_resolution_review(row),
+        "resolutionReview": (get_ticket_resolution_review(row) or None) if row["status"] != "Closed" else None,
         "ticketState": derive_ticket_state(row, chat_state=chat_state),
         "isQuickTicket": is_quick_ticket_record(row),
         "hasBooking": normalize_bool(row.get("has_booking")),
@@ -12962,7 +12996,7 @@ def process_ticket_chat_inactivity(
     if _CHAT_INACTIVITY_REMINDER_MINUTES <= 0 and _CHAT_INACTIVITY_AUTO_CLOSE_MINUTES <= 0:
         return None
 
-    if sanitize_text(ticket.get("status")) != "Open":
+    if sanitize_text(ticket.get("status")) != "Open" or ticket_is_awaiting_resolution_review(ticket):
         return None
 
     if is_ticket_chat_closed(ticket.get("status"), ticket.get("conversation_status")):
@@ -13146,6 +13180,7 @@ def sync_open_ticket_inactivity(
           c.metadata AS conversation_metadata,
           c.last_message_at,
           l.full_name AS learner_name,
+          l.email AS learner_email,
           lm.role AS last_message_role,
           lm.content AS last_message_content,
           lm.metadata AS last_message_metadata,
@@ -13173,11 +13208,18 @@ def sync_open_ticket_inactivity(
 
     result = {"scanned": len(tickets), "reminded": 0, "closed": 0}
     for ticket in tickets:
-        action = process_ticket_chat_inactivity(
-            ticket,
-            reference_time=reference_time,
-            allow_reminder=allow_reminder,
-        )
+        if ticket_is_awaiting_resolution_review(ticket):
+            continue
+        if ticket_can_request_resolution_review(ticket):
+            with transaction.atomic():
+                current = run_query_one("SELECT status, metadata FROM tickets WHERE id = %s FOR UPDATE", [ticket["id"]])
+                if not current:
+                    continue
+                action = process_ticket_chat_inactivity(
+                    {**ticket, **current}, reference_time=reference_time, allow_reminder=allow_reminder,
+                )
+        else:
+            action = process_ticket_chat_inactivity(ticket, reference_time=reference_time, allow_reminder=allow_reminder)
         if action == "reminded":
             result["reminded"] += 1
         elif action == "closed":
@@ -14404,6 +14446,7 @@ def assign_ticket_to_agent(ticket: dict[str, Any], agent: dict[str, Any], assign
               AND COALESCE(assigned_team, %s) IN (%s, %s)
               AND assigned_agent_id IS NOT DISTINCT FROM %s
               AND status = 'Open'
+              AND COALESCE(metadata->'resolution_review'->>'state', '') <> 'pending'
             """,
             [
                 next_assigned_agent_id,
@@ -14518,6 +14561,7 @@ def assign_quick_ticket_to_agent(ticket: dict[str, Any], agent: dict[str, Any], 
                 resolution_reason = %s,
                 updated_at = NOW()
             WHERE id = %s
+              AND COALESCE(metadata->'resolution_review'->>'state', '') <> 'pending'
             """,
             [
                 next_assigned_agent_id,
@@ -14527,6 +14571,9 @@ def assign_quick_ticket_to_agent(ticket: dict[str, Any], agent: dict[str, Any], 
                 ticket["id"],
             ],
         )
+
+        if cursor.rowcount == 0:
+            return False
 
         if ticket.get("conversation_id"):
             cursor.execute(
@@ -16772,7 +16819,7 @@ def get_admin_ticket_sql_select_clause() -> str:
             SELECT 1
             FROM ticket_history entry
             WHERE entry.ticket_id = t.id
-              AND entry.event_type IN ('internal_note', 'progress_evidence_added')
+              AND entry.event_type IN ('internal_note', 'progress_evidence_added', 'resolution_review_requested', 'resolution_review_returned')
               AND NULLIF(BTRIM(entry.payload->>'note'), '') IS NOT NULL
           ) AS has_internal_note,
           CASE WHEN t.status = 'Closed' THEN EXISTS (
@@ -17631,7 +17678,20 @@ def list_admin_notifications(actor_username: Any, instance_id: Any, *, limit: An
         if build_notification_log_item_key(row.get("id")) not in hidden_keys
     ][:resolved_limit]
 
-    return {"notifications": [serialize_admin_notification_log_item(row) for row in notifications]}
+    result = {"notifications": [serialize_admin_notification_log_item(row) for row in notifications]}
+    if actor_has_admin_dashboard_access(actor) and is_resolution_review_requester(actor.get("email")):
+        result["resolutionReviewQueue"] = run_query(
+            """
+            SELECT public_id AS "ticketId", subject, metadata->'resolution_review'->>'id' AS "reviewId"
+            FROM tickets
+            WHERE status IN ('Open', 'Pending') AND NOT COALESCE(is_archived, FALSE)
+              AND metadata->'resolution_review'->>'state' = 'pending'
+              AND metadata->'resolution_review'->>'reviewerId' = %s
+            ORDER BY metadata->'resolution_review'->>'fixedAt', id
+            """,
+            [actor_id],
+        )
+    return result
 
 
 def get_admin_ticket_detail_response(public_id: str, actor: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -17718,6 +17778,90 @@ def add_ticket_evidence(
                 insert_history_event(ticket["id"], "internal_note", history_actor, {"note": note})
             detail = fetch_admin_ticket_detail(public_id)
             if detail is None:
+                raise ApiError(404, "Ticket not found.")
+    except Exception:
+        for image in stored_images:
+            delete_support_attachment_file(image["storageKey"])
+        raise
+    return detail
+
+
+def update_ticket_resolution_review(
+    public_id: str, actor: dict[str, Any] | None, *, action: str, review_id: str, note: str, images: list[Any],
+) -> dict[str, Any]:
+    if not actor or not actor_has_admin_dashboard_access(actor):
+        raise ApiError(403, "You do not have permission to edit resolution reviews.")
+    if len(note) > 5000:
+        raise ApiError(400, "The review note is too long.")
+    if action == "request":
+        if not images and len(" ".join(note.split())) < MIN_CLOSURE_NOTE_LENGTH:
+            raise ApiError(400, f"Attach an evidence image or write an internal note of at least {MIN_CLOSURE_NOTE_LENGTH} characters.")
+        validate_closure_evidence_images(images)
+    elif images or not note:
+        raise ApiError(400, "Write a reason for returning this ticket.")
+
+    stored_images: list[dict[str, Any]] = []
+    try:
+        with transaction.atomic():
+            ticket = run_query_one(
+                """
+                SELECT t.id, t.public_id, t.status, t.is_archived, t.metadata, t.category,
+                       t.technical_subcategory, t.assigned_team, l.email AS learner_email
+                FROM tickets t
+                LEFT JOIN learners l ON l.id = t.learner_id
+                WHERE t.public_id = %s
+                FOR UPDATE OF t
+                """,
+                [public_id],
+            )
+            if not ticket:
+                raise ApiError(404, "Ticket not found.")
+            require_actor_can_access_admin_ticket(actor, ticket)
+            if ticket.get("is_archived") or ticket["status"] == "Closed":
+                raise ApiError(409, "Only active tickets can be reviewed.")
+
+            history_actor = {"id": actor["id"], "role": actor["role"], "label": actor.get("full_name") or actor["username"]}
+            review = get_ticket_resolution_review(ticket)
+            if action == "request":
+                if not ticket_can_request_resolution_review(ticket):
+                    raise ApiError(409, "This ticket cannot be marked fixed for review.")
+                reviewer = fetch_staff_admin_account_by_email(settings.SUPPORT_RESOLUTION_REVIEW_EMAIL)
+                if not reviewer:
+                    raise ApiError(409, "The resolution reviewer does not have an active admin account.")
+                if int(reviewer["id"]) == int(actor["id"]):
+                    raise ApiError(409, "You can close this ticket directly when you are its reviewer.")
+                review = {
+                    "id": str(uuid4()), "state": "pending",
+                    "reviewerId": int(reviewer["id"]), "reviewerName": reviewer.get("full_name") or reviewer["username"],
+                    "fixedById": int(actor["id"]), "fixedByName": history_actor["label"],
+                    "fixedAt": datetime.now(timezone.utc).isoformat(), "note": note, "attachmentIds": [],
+                }
+                if images:
+                    stored_images = store_uploaded_ticket_attachments(public_id, images)
+                    attachments = insert_ticket_attachment_rows(
+                        ticket["id"], public_id, stored_images,
+                        metadata_overrides={"source": "progress_evidence", "sentWithEmail": False, "note": note},
+                    )
+                    review["attachmentIds"] = [item["attachmentId"] for item in attachments]
+                event = "resolution_review_requested"
+            else:
+                require_resolution_reviewer(review, actor, review_id)
+                review = {**review, "state": "returned", "returnReason": note, "returnedAt": datetime.now(timezone.utc).isoformat()}
+                event = "resolution_review_returned"
+
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE tickets
+                    SET metadata = COALESCE(metadata, '{}'::jsonb) || %s::jsonb,
+                        evidence_count = COALESCE(evidence_count, 0) + %s, updated_at = NOW()
+                    WHERE id = %s
+                    """,
+                    [json.dumps({RESOLUTION_REVIEW_METADATA_KEY: review}), len(stored_images), ticket["id"]],
+                )
+            insert_history_event(ticket["id"], event, history_actor, {**review, "note": note})
+            detail = fetch_admin_ticket_detail(public_id)
+            if not detail:
                 raise ApiError(404, "Ticket not found.")
     except Exception:
         for image in stored_images:
@@ -18041,12 +18185,15 @@ def request_ticket_transfer(public_id: str, payload: dict[str, Any]) -> dict[str
               ON a.id = t.assigned_agent_id
             WHERE t.public_id = %s
             LIMIT 1
+            FOR UPDATE OF t
             """,
             [public_id],
         )
 
         if not ticket:
             raise ApiError(404, "Ticket not found.")
+        if ticket_is_awaiting_resolution_review(ticket):
+            raise ApiError(409, "Finish the resolution review before transferring this ticket.")
         if not ticket.get("assigned_agent_id"):
             raise ApiError(409, "Only assigned tickets can be transferred.")
         if actor_username and sanitize_text(ticket.get("assigned_agent_username")).lower() != actor_username:
@@ -21322,6 +21469,17 @@ def update_admin_ticket(
     requested_escalation_note = sanitize_text(payload.get("escalationNote"))
     actor_username = sanitize_text(payload.get("actorUsername")).lower()
     note = sanitize_text(payload.get("note"))
+    review_action = sanitize_text(payload.get("resolutionReviewAction"))
+    review_id = sanitize_text(payload.get("resolutionReviewId"))
+    if review_action in {"request", "return"}:
+        if not public_id:
+            raise ApiError(400, "Ticket id is required.")
+        return update_ticket_resolution_review(
+            public_id, fetch_actor_by_username(actor_username), action=review_action, review_id=review_id,
+            note=note, images=closure_image_files,
+        )
+    if review_action and (review_action != "approve" or requested_status != "Closed"):
+        raise ApiError(400, "Invalid resolution review action.")
     closure_notification = normalize_json_object(payload.get("closureNotification"))
     send_closure_email = normalize_bool(closure_notification.get("send"))
     closure_email_subject = sanitize_text(closure_notification.get("subject"))
@@ -21431,6 +21589,18 @@ def update_admin_ticket(
 
         actor_row = fetch_actor_by_username(actor_username) if actor_username else None
         require_actor_can_access_admin_ticket(actor_row, ticket)
+        resolution_review = get_ticket_resolution_review(ticket)
+        approving_review = review_action == "approve"
+        if approving_review:
+            if ticket["status"] == "Closed":
+                raise ApiError(409, "This ticket is already closed.")
+            require_resolution_reviewer(resolution_review, actor_row, review_id)
+        elif resolution_review.get("state") == "pending" and (
+            requested_status not in (None, ticket["status"])
+            or has_assigned_agent_input or requested_assigned_team is not None or is_claim_request
+            or requested_chat_state == "closed" or should_create_follow_up_ticket or has_escalation_agent_input
+        ):
+            raise ApiError(409, "The assigned reviewer must approve or return this ticket first.")
         # Assignment is an advisory hand-off. Keep normal staff permissions,
         # evidence and resolver attribution. Server reports have no requester mailbox.
         if normalize_json_object(ticket.get("metadata")).get("source") == "lms_montage_server":
@@ -21467,7 +21637,7 @@ def update_admin_ticket(
 
         if requested_status is not None and requested_status != ticket["status"]:
             if requested_status == "Closed":
-                if not closure_image_files and len(" ".join(note.split())) < MIN_CLOSURE_NOTE_LENGTH:
+                if not approving_review and not closure_image_files and len(" ".join(note.split())) < MIN_CLOSURE_NOTE_LENGTH:
                     raise ApiError(
                         400,
                         f"Attach a closure evidence image or write an internal note of at least {MIN_CLOSURE_NOTE_LENGTH} characters.",
@@ -21729,6 +21899,7 @@ def update_admin_ticket(
                 updated_ticket_metadata.pop("assigned_agent_record", None)
 
         if ticket["status"] != "Closed" and next_status == "Closed":
+            updated_ticket_metadata.pop(RESOLUTION_REVIEW_METADATA_KEY, None)
             updated_ticket_metadata["resolved_by"] = (
                 {
                     "id": int(actor_row["id"]),
@@ -22002,6 +22173,8 @@ def update_admin_ticket(
                     },
                 )
         if sanitize_text(ticket.get("status")) != "Closed" and next_status == "Closed":
+            if approving_review:
+                insert_history_event(ticket["id"], "resolution_review_approved", actor, resolution_review)
             insert_history_event(
                 ticket["id"],
                 "closure_email_requested" if send_closure_email else "closure_email_skipped",
@@ -22101,6 +22274,8 @@ def update_admin_ticket_archive_state(public_id: str, payload: dict[str, Any]) -
         current_archive_state = normalize_bool(ticket.get("is_archived"))
 
         if current_archive_state != should_archive:
+            if should_archive and ticket_is_awaiting_resolution_review(ticket):
+                raise ApiError(409, "Finish the resolution review before archiving this ticket.")
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
@@ -23315,12 +23490,15 @@ def save_chat_history(public_id: str, payload: dict[str, Any], *, uploaded_files
               ON a.id = t.assigned_agent_id
             WHERE t.public_id = %s
             LIMIT 1
+            FOR UPDATE OF t
             """,
             [public_id],
         )
 
         if not ticket:
             raise ApiError(404, "Ticket not found.")
+        if status == "Closed" and ticket_is_awaiting_resolution_review(ticket):
+            raise ApiError(409, "Finish the resolution review before closing this ticket.")
         if not ticket.get("conversation_id"):
             raise ApiError(400, "This ticket is not linked to a conversation.")
         messages_for_actor_check = messages if messages else ([append_message] if append_message else [])

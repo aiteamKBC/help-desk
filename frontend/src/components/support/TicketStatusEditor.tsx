@@ -9,13 +9,16 @@ import { ClosureEvidencePicker } from "@/components/support/ClosureEvidencePicke
 
 type TicketStatus = "Open" | "Pending" | "Closed";
 
-export function TicketStatusEditor({ ticketId, status, label, disabled, onConfirm, onSaveEvidence }: {
+export function TicketStatusEditor({ ticketId, status, label, disabled, onConfirm, onSaveEvidence, pendingReviewerName, onMarkFixed, onViewReview }: {
   ticketId: string;
   status: TicketStatus;
   label: string;
   disabled: boolean;
   onConfirm: (status: TicketStatus, note: string, closureNotification?: ClosureNotificationInput) => Promise<void>;
   onSaveEvidence?: (images: File[], note: string) => Promise<void>;
+  pendingReviewerName?: string;
+  onMarkFixed?: () => void;
+  onViewReview?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [nextStatus, setNextStatus] = useState(status);
@@ -49,7 +52,7 @@ export function TicketStatusEditor({ ticketId, status, label, disabled, onConfir
   }
 
   async function confirmClose(closureNotification: ClosureNotificationInput) {
-    if (inFlight.current || disabled || !isClosing) return false;
+    if (inFlight.current || disabled || !isClosing || pendingReviewerName) return false;
     inFlight.current = true;
     setSaving(true);
     setError("");
@@ -89,11 +92,17 @@ export function TicketStatusEditor({ ticketId, status, label, disabled, onConfir
             <DialogHeader>
               <DialogTitle>Update status · {ticketId}</DialogTitle>
               <DialogDescription>
-                {onSaveEvidence && status !== "Closed" ? "Change the status or save an internal note or evidence." : "Choose a status and record an internal note."}
+                {pendingReviewerName ? `Fixed · Awaiting review by ${pendingReviewerName}` : onSaveEvidence && status !== "Closed" ? "Change the status or save an internal note or evidence." : "Choose a status and record an internal note."}
               </DialogDescription>
             </DialogHeader>
             <div className="flex flex-wrap gap-2" role="group" aria-label="New ticket status">
-              {(["Open", "Pending", "Closed"] as const).map((value) => (
+              {onMarkFixed && (
+                <Button type="button" size="sm" disabled={saving} onClick={() => { setOpen(false); onMarkFixed(); }}>Mark as fixed</Button>
+              )}
+              {onViewReview && (
+                <Button type="button" size="sm" onClick={() => { setOpen(false); onViewReview(); }}>View fix</Button>
+              )}
+              {!pendingReviewerName && (["Open", "Pending", "Closed"] as const).map((value) => (
                 <Button key={value} type="button" size="sm" variant={nextStatus === value ? "default" : "outline"}
                   aria-pressed={nextStatus === value} disabled={saving} onClick={() => {
                     setNextStatus(value);
@@ -108,7 +117,7 @@ export function TicketStatusEditor({ ticketId, status, label, disabled, onConfir
           {isClosing ? (
             <CloseTicketForm open={open} ticketId={ticketId} note={note} onNoteChange={setNote}
               isSaving={saving} onClose={() => setOpen(false)} onConfirm={confirmClose} showHeader={false} />
-          ) : (
+          ) : !pendingReviewerName ? (
             <>
               <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-5 sm:px-6">
                 <Textarea aria-label={canSaveEvidence ? "Internal note" : "Reason for status change"}
@@ -130,7 +139,7 @@ export function TicketStatusEditor({ ticketId, status, label, disabled, onConfir
                 </Button>
               </div>
             </>
-          )}
+          ) : null}
         </DialogContent>
       </Dialog>
     </span>

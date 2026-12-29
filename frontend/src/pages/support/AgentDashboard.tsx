@@ -98,6 +98,7 @@ import {
 import { SupportLayout } from "@/components/support/SupportLayout";
 import { StatusBadge } from "@/components/support/StatusBadge";
 import { TicketStatusEditor } from "@/components/support/TicketStatusEditor";
+import { ResolutionReviewDialog } from "@/components/support/ResolutionReviewDialog";
 import { TicketClosureDetailsDialog } from "@/components/support/TicketClosureDetailsDialog";
 import { getClosureEmailStatus } from "@/lib/closureEmail";
 import { CloseTicketDialog, type ClosureNotificationInput } from "@/components/support/CloseTicketDialog";
@@ -303,6 +304,24 @@ interface SubmittedForLearnerSummary {
   notifyByEmail?: boolean;
 }
 
+interface ResolutionReview {
+  id: string;
+  state: "pending" | "returned";
+  reviewerId: number;
+  reviewerName: string;
+  fixedByName: string;
+  fixedAt: string;
+  note: string;
+  attachmentIds: number[];
+  returnReason?: string;
+}
+
+interface ResolutionReviewQueueItem {
+  ticketId: string;
+  subject: string;
+  reviewId: string;
+}
+
 interface TicketSummary {
   id: string;
   learnerName: string;
@@ -323,6 +342,8 @@ interface TicketSummary {
   inquiryPreview: string;
   status: "Open" | "Pending" | "Closed";
   statusReason: string;
+  canRequestResolutionReview?: boolean;
+  resolutionReview?: ResolutionReview | null;
   hasResolutionEvidence?: boolean;
   hasResolutionEmail?: boolean;
   progressImageCount?: number;
@@ -678,6 +699,7 @@ interface MigrationStatusResponse {
 interface NotificationLogResponse {
   message?: string;
   notifications?: AdminNotificationLogItem[];
+  resolutionReviewQueue?: ResolutionReviewQueueItem[];
 }
 
 interface AdminSessionHeartbeatResponse {
@@ -1240,9 +1262,11 @@ function buildAdminJsonHeaders() {
   });
 }
 
-function submitAdminTicketUpdate(ticketId: string, body: Record<string, unknown>, documentationFiles: File[] = []) {
+function submitAdminTicketUpdate(
+  ticketId: string, body: Record<string, unknown>, documentationFiles: File[] = [], reviewImages: File[] = [],
+) {
   const notification = body.closureNotification as ClosureNotificationInput | undefined;
-  const images = notification?.images || [];
+  const images = notification?.images ?? reviewImages;
   const requestBody = notification ? { ...body, closureNotification: {
     send: notification.send, subject: notification.subject, message: notification.message,
   } } : body;
@@ -1555,6 +1579,9 @@ const AgentDashboard = () => {
   const [chatbotWorkflowConfigured, setChatbotWorkflowConfigured] = useState(false);
   const [consoleTimerNow, setConsoleTimerNow] = useState(() => Date.now());
   const [notificationLog, setNotificationLog] = useState<AdminNotificationLogItem[]>([]);
+  const [resolutionReviewQueue, setResolutionReviewQueue] = useState<ResolutionReviewQueueItem[] | null>(null);
+  const [resolutionReviewDialog, setResolutionReviewDialog] = useState<{ ticket: TicketSummary; action: "request" | "return" } | null>(null);
+  const [closeResolutionReviewId, setCloseResolutionReviewId] = useState<string>();
   const seenTransferNotificationKeysRef = useRef<Set<string>>(new Set());
   const hasHydratedTransferNotificationsRef = useRef(false);
   const loadDashboardInFlightRef = useRef(false);
@@ -1584,6 +1611,8 @@ const AgentDashboard = () => {
   const accessSession = signedInAgent || session;
   const normalizedSessionRole = getNormalizedAdminRole(accessSession);
   const hasFullAdminAccess = hasFullAdminDashboardAccess(accessSession);
+  const activeResolutionReview = activeDetail?.ticket.resolutionReview?.state === "pending" ? activeDetail.ticket.resolutionReview : null;
+  const isActiveResolutionReviewer = hasFullAdminAccess && Boolean(activeResolutionReview && activeResolutionReview.reviewerId === accessSession?.id);
   const hasAnyTeamDashboardAccess = hasAnyTeamRoutingDashboardAccess(accessSession);
   const hasSupportDashboardAccess = hasSupportTeamDashboardAccess(accessSession);
   const hasLearningPlanDashboardAccess = hasLearningPlanTeamDashboardAccess(accessSession);
@@ -1626,9 +1655,9 @@ const AgentDashboard = () => {
   const isSlaAutoManaged = Boolean(activeDetail) && autoManagedSlaStatuses.has(draftStatus);
   const effectiveDraftSlaStatus = draftSlaStatus;
   const isStatusChanging = Boolean(activeDetail) && draftStatus !== activeDetail.ticket.status;
-  const canSubmitStatusChange = !isStatusChanging || (
+  const canSubmitStatusChange = !isStatusChanging || (!activeResolutionReview && (
     draftStatus === "Closed" ? meetsClosureEvidenceRequirement(trimmedNotes) : Boolean(trimmedNotes)
-  );
+  ));
   const normalizedConsoleSearch = normalizeConsoleSearchValue(consoleSearch);
   const compactConsoleSearch = compactConsoleSearchValue(normalizedConsoleSearch);
   const normalizedDashboardSearch = normalizeConsoleSearchValue(dashboardSearch);
@@ -2473,6 +2502,7 @@ const AgentDashboard = () => {
   const canAssignActiveTicket = Boolean(
     canAssignTickets
     && activeDetail
+    && !activeResolutionReview
     && !activeTicketIsArchived,
   );
   const canTransferTicketToTeam = (
@@ -2487,6 +2517,7 @@ const AgentDashboard = () => {
   );
   const canTransferActiveTicketToTeam = Boolean(
     activeDetail
+    && !activeResolutionReview
     && canTransferTicketToTeam(activeDetail.ticket),
   );
   const isActiveTicketAlreadyAssigned = Boolean(activeDetail?.ticket.assignedAgentId);
@@ -2651,7 +2682,8 @@ const AgentDashboard = () => {
     + escalationClosureNotifications.length
     + coverageTicketNotifications.length
     + learningPlanTransferNotifications.length
-    + coverageTutorResponseNotifications.length;
+    + coverageTutorResponseNotifications.length
+    + (resolutionReviewQueue?.length ?? 0);
   // "Dismiss all" clears this admin's informational alerts only. Alerts that
   // need a decision (transfer requests, escalations, Teams calls, waiting live
   // chats) stay in the list.
@@ -2692,7 +2724,9 @@ const AgentDashboard = () => {
   const canTransferConsoleTicket = Boolean(consoleDetail)
     && !consoleWorkspaceReadOnly
     && !consoleDetail.ticket.pendingTransferRequest
+    && consoleDetail.ticket.resolutionReview?.state !== "pending"
     && transferTargetAgents.length > 0;
+  const consoleResolutionReviewPending = consoleDetail?.ticket.resolutionReview?.state === "pending";
   const isDocumentationReadOnly = Boolean(consoleDetail) && (
     consoleWorkspaceReadOnly
     || consoleDetail.ticket.status === "Closed"
@@ -2734,13 +2768,13 @@ const AgentDashboard = () => {
   const canMoveDocumentationForward = (
     documentationStep === 1
       ? true
-      : documentationStep === 2
+      : !consoleResolutionReviewPending && (documentationStep === 2
         ? Boolean(
           documentationTicketStatus
           && documentationResolvedStatusReason
           && (!documentationRequiresEscalationAssignee || (documentationEscalationAgentId && documentationEscalationNote.trim())),
         )
-        : Boolean(documentationIssuesAddressed)
+        : Boolean(documentationIssuesAddressed))
   );
   const consoleDurationStart = consoleDetail ? getConsoleDurationStartInfo(consoleDetail.ticket) : null;
   const hasConsoleDetail = Boolean(consoleDetail);
@@ -4113,7 +4147,8 @@ const AgentDashboard = () => {
   }
 
   async function fetchNotificationLog() {
-    if (!sessionRef.current?.username || !sessionRef.current.instanceId) {
+    const notificationSession = sessionRef.current;
+    if (!notificationSession?.username || !notificationSession.instanceId) {
       return [];
     }
 
@@ -4127,6 +4162,9 @@ const AgentDashboard = () => {
       throw new Error(payload?.message || "We could not load the notification log right now.");
     }
 
+    if (isCurrentDashboardSession(notificationSession)) {
+      setResolutionReviewQueue(payload?.resolutionReviewQueue ?? null);
+    }
     return payload?.notifications || [];
   }
 
@@ -4886,6 +4924,8 @@ const AgentDashboard = () => {
     setActiveTicketId(ticketId);
     setActiveTicketTab(initialTab);
     setActiveDetail(null);
+    setStandardCloseDialogOpen(false);
+    setCloseResolutionReviewId(undefined);
     setNotes("");
     setIsOpening(true);
 
@@ -5863,6 +5903,7 @@ const AgentDashboard = () => {
       !consoleDetail
       || !documentationDraft
       || consoleWorkspaceReadOnly
+      || consoleResolutionReviewPending
       || !documentationTicketStatus
       || !documentationResolvedStatusReason
       || (documentationRequiresEscalationAssignee && !documentationEscalationAgentId)
@@ -6832,12 +6873,47 @@ const AgentDashboard = () => {
     });
   }
 
-  async function updateDashboardTicketStatus(ticket: TicketSummary, status: TicketSummary["status"], note: string, closureNotification?: ClosureNotificationInput) {
+  function canMarkTicketFixed(ticket: TicketSummary) {
+    return hasFullAdminAccess && ticket.canRequestResolutionReview && !ticket.isArchived
+      && ticket.email.trim().toLowerCase() !== accessSession?.email?.trim().toLowerCase();
+  }
+
+  function getTicketStatusReviewActions(ticket: TicketSummary) {
+    const review = ticket.resolutionReview?.state === "pending" ? ticket.resolutionReview : null;
+    return {
+      pendingReviewerName: review?.reviewerName,
+      onMarkFixed: canMarkTicketFixed(ticket) ? () => setResolutionReviewDialog({ ticket, action: "request" }) : undefined,
+      onViewReview: review ? () => void openTicket(ticket.id, "details") : undefined,
+    };
+  }
+
+  async function submitResolutionReview(note: string, images: File[]) {
+    if (!resolutionReviewDialog) return;
+    const { ticket, action } = resolutionReviewDialog;
+    const response = await submitAdminTicketUpdate(ticket.id, {
+      resolutionReviewAction: action,
+      resolutionReviewId: ticket.resolutionReview?.id,
+      note,
+    }, [], images);
+    const result = (await response.json().catch(() => null)) as DetailResponse | null;
+    if (!response.ok || !result?.ticket) {
+      if (response.status === 401 || response.status === 403) await reconcileAdminAuthorizationFailure();
+      throw new Error(result?.message || "Could not update the review.");
+    }
+    syncDetailAcrossViews(result);
+    setResolutionReviewQueue((items) => items?.filter((item) => item.ticketId !== ticket.id) ?? null);
+    void loadDashboardTicketPage({ silent: true });
+    void loadDashboardMetrics({ silent: true });
+    toast.success(action === "request" ? "Ticket marked fixed and sent for review." : "Ticket sent back to support.");
+  }
+
+  async function updateDashboardTicketStatus(ticket: TicketSummary, status: TicketSummary["status"], note: string, closureNotification?: ClosureNotificationInput, reviewId?: string) {
     if (!hasFullAdminAccess || ticket.isArchived) {
       throw new Error("This ticket cannot be edited here.");
     }
     const response = await submitAdminTicketUpdate(ticket.id, {
       status, note, ...(status === "Closed" ? { statusReason: "Closed via Agent", closureNotification } : {}),
+      ...(reviewId ? { resolutionReviewAction: "approve", resolutionReviewId: reviewId } : {}),
     });
     const payload = (await response.json().catch(() => null)) as DetailResponse | null;
     if (!response.ok || !payload?.ticket) {
@@ -6847,9 +6923,26 @@ const AgentDashboard = () => {
       throw new Error(payload?.message || "We could not update the ticket right now.");
     }
     syncDetailAcrossViews(payload);
+    if (reviewId) setResolutionReviewQueue((items) => items?.filter((item) => item.ticketId !== ticket.id) ?? null);
     void loadDashboardTicketPage({ silent: true });
     void loadDashboardMetrics({ silent: true });
-    toast.success(`Ticket ${ticket.id} changed to ${payload.ticket.status}`);
+    toast.success(reviewId ? "Fix approved and ticket closed." : `Ticket ${ticket.id} changed to ${payload.ticket.status}`);
+  }
+
+  async function approveActiveResolution(closureNotification: ClosureNotificationInput) {
+    if (!activeDetail || !closeResolutionReviewId) return false;
+    setIsSaving(true);
+    try {
+      await updateDashboardTicketStatus(activeDetail.ticket, "Closed", notes.trim(), closureNotification, closeResolutionReviewId);
+      setNotes("");
+      setDraftStatus("Closed");
+      return true;
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not approve this resolution.");
+      return false;
+    } finally {
+      setIsSaving(false);
+    }
   }
 
   async function assignDashboardTicket(ticket: TicketSummary, assignedAgentId: number | null) {
@@ -7028,6 +7121,24 @@ const AgentDashboard = () => {
 
     return (
       <div className="space-y-5">
+        {resolutionReviewQueue && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant={resolutionReviewQueue.length ? "default" : "outline"}>
+                Awaiting my review ({resolutionReviewQueue.length})
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="max-h-80 w-[min(90vw,26rem)] overflow-y-auto">
+              {resolutionReviewQueue.length === 0 && <DropdownMenuItem disabled>No tickets awaiting review</DropdownMenuItem>}
+              {resolutionReviewQueue.map((item) => (
+                <DropdownMenuItem key={item.reviewId} onSelect={() => void openTicket(item.ticketId, "details")}>
+                  <span className="font-mono">{item.ticketId}</span>
+                  <span className="truncate">{item.subject || "Fixed · Awaiting your review"}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
         {isCoverageDashboardView ? (
           <div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2" role="group" aria-label="Learning Plan Team sections">
@@ -7797,8 +7908,9 @@ const AgentDashboard = () => {
                         {useCompactDashboardTable ? (
                           <td className={dashboardCellClassName}>
                             <div className="flex flex-wrap items-center gap-2">
-                              <TicketStatusEditor ticketId={ticket.id} status={ticket.status} label={getDisplayedTicketStatus(ticket)}
+                              <TicketStatusEditor key={ticket.resolutionReview?.id} ticketId={ticket.id} status={ticket.status} label={getDisplayedTicketStatus(ticket)}
                                 disabled={!hasFullAdminAccess || Boolean(ticket.isArchived)}
+                                {...getTicketStatusReviewActions(ticket)}
                                 onSaveEvidence={async (images, note) => { await saveTicketEvidence(ticket.id, images, note, false); }}
                                 onConfirm={(status, note, closureNotification) => updateDashboardTicketStatus(ticket, status, note, closureNotification)} />
                             </div>
@@ -7810,8 +7922,9 @@ const AgentDashboard = () => {
                           <>
                             <td className={dashboardCellClassName}>
                               <div className="flex flex-wrap items-center gap-2">
-                                <TicketStatusEditor ticketId={ticket.id} status={ticket.status} label={getDisplayedTicketStatus(ticket)}
+                                <TicketStatusEditor key={ticket.resolutionReview?.id} ticketId={ticket.id} status={ticket.status} label={getDisplayedTicketStatus(ticket)}
                                   disabled={!hasFullAdminAccess || Boolean(ticket.isArchived)}
+                                  {...getTicketStatusReviewActions(ticket)}
                                   onSaveEvidence={async (images, note) => { await saveTicketEvidence(ticket.id, images, note, false); }}
                                   onConfirm={(status, note, closureNotification) => updateDashboardTicketStatus(ticket, status, note, closureNotification)} />
                               </div>
@@ -8475,6 +8588,7 @@ const AgentDashboard = () => {
                         escalationUpdates={escalationClosureNotifications}
                         decisionUpdates={transferDecisionNotifications}
                         notificationLog={archivedNotificationLog}
+                        resolutionReviewQueue={resolutionReviewQueue ?? []}
                         activeTicketId={activeTransferRequestTicketId}
                         onDecision={handleTransferRequestDecision}
                         onOpenTeamsCall={handleTeamsCallNotificationOpen}
@@ -8544,6 +8658,7 @@ const AgentDashboard = () => {
                           escalationUpdates={escalationClosureNotifications}
                           decisionUpdates={transferDecisionNotifications}
                           notificationLog={archivedNotificationLog}
+                          resolutionReviewQueue={resolutionReviewQueue ?? []}
                           activeTicketId={activeTransferRequestTicketId}
                           onDecision={handleTransferRequestDecision}
                           onOpenTeamsCall={handleTeamsCallNotificationOpen}
@@ -9362,6 +9477,12 @@ const AgentDashboard = () => {
                         headerClassName="border-violet-200/80 bg-violet-50/55"
                         contentClassName="min-h-0 flex-1 overflow-hidden"
                       >
+                        {consoleResolutionReviewPending && (
+                          <Button type="button" size="sm" variant="outline"
+                            onClick={() => void openTicket(consoleDetail.ticket.id, "details")}>
+                            Fixed · View review
+                          </Button>
+                        )}
                         <DocumentationWorkflowPanel
                           ticket={consoleDetail.ticket}
                           draft={documentationDraft}
@@ -9452,6 +9573,10 @@ const AgentDashboard = () => {
         </div>
       </Tabs>
 
+      {resolutionReviewDialog && (
+        <ResolutionReviewDialog ticketId={resolutionReviewDialog.ticket.id} action={resolutionReviewDialog.action}
+          onClose={() => setResolutionReviewDialog(null)} onConfirm={submitResolutionReview} />
+      )}
       <Sheet open={!!activeTicketId} onOpenChange={(open) => !open && closePanel()}>
         <SheetContent className={cn(
           "w-full overflow-y-auto",
@@ -9476,6 +9601,24 @@ const AgentDashboard = () => {
                   {getRequesterDisplayName(activeDetail.ticket, activeDetail.ticket.email || "-")} - {formatTicketHeaderCategoryLabel(activeDetail.ticket.category, activeDetail.ticket.technicalSubcategory)}
                 </SheetDescription>
               </SheetHeader>
+
+              {activeDetail.ticket.resolutionReview && (
+                <section className="space-y-2 rounded-xl border border-primary/20 bg-primary/5 p-4">
+                  <h3 className="text-sm font-semibold">
+                    {activeResolutionReview ? `Fixed · Awaiting review by ${activeResolutionReview.reviewerName}` : "Fix returned to support"}
+                  </h3>
+                  {activeResolutionReview ? (
+                    <>
+                      <p className="text-xs text-muted-foreground">
+                        Fixed by {activeResolutionReview.fixedByName} · {formatDateTime(activeResolutionReview.fixedAt)}
+                      </p>
+                      {activeResolutionReview.note && <p className="whitespace-pre-wrap break-words text-sm">{activeResolutionReview.note}</p>}
+                      <TicketEvidenceList title="Fix evidence"
+                        files={activeDetail.attachments.filter((file) => activeResolutionReview.attachmentIds.includes(file.id))} />
+                    </>
+                  ) : <p className="whitespace-pre-wrap break-words text-sm">{activeDetail.ticket.resolutionReview.returnReason}</p>}
+                </section>
+              )}
 
               {isActiveCoverageTicket && activeCoverageDocumentationDraft ? (
                 <CoverageTicketWorkspace
@@ -9929,7 +10072,7 @@ const AgentDashboard = () => {
                   variant="outline"
                   className={getArchiveActionButtonClassName(activeTicketIsArchived, "w-full sm:w-auto")}
                   onClick={() => void updateTicketArchiveState(activeDetail.ticket, !activeTicketIsArchived)}
-                  disabled={isSaving || archiveActionTicketId === activeDetail.ticket.id || deleteActionTicketId === activeDetail.ticket.id || teamTransferTicketId === activeDetail.ticket.id}
+                  disabled={isSaving || Boolean(activeResolutionReview) || archiveActionTicketId === activeDetail.ticket.id || deleteActionTicketId === activeDetail.ticket.id || teamTransferTicketId === activeDetail.ticket.id}
                 >
                   {archiveActionTicketId === activeDetail.ticket.id ? (
                     <LoaderCircle className="h-4 w-4 mr-2 animate-spin" />
@@ -9956,14 +10099,23 @@ const AgentDashboard = () => {
                     Delete Permanently
                   </Button>
                 ) : null}
-                <Button
-                  variant="outline"
-                  className="w-full sm:w-auto"
-                  onClick={() => setStandardCloseDialogOpen(true)}
-                  disabled={isSaving || activeTicketIsArchived}
-                >
-                  <X className="h-4 w-4 mr-2" /> Close
-                </Button>
+                {canMarkTicketFixed(activeDetail.ticket) && (
+                  <Button type="button" disabled={isSaving} onClick={() => setResolutionReviewDialog({ ticket: activeDetail.ticket, action: "request" })}>Mark as fixed</Button>
+                )}
+                {isActiveResolutionReviewer && (
+                  <Button type="button" variant="outline" disabled={isSaving}
+                    onClick={() => setResolutionReviewDialog({ ticket: activeDetail.ticket, action: "return" })}>Send back</Button>
+                )}
+                {(!activeResolutionReview || isActiveResolutionReviewer) && (
+                  <Button
+                    variant={isActiveResolutionReviewer ? "default" : "outline"}
+                    className="w-full sm:w-auto"
+                    onClick={() => { setCloseResolutionReviewId(activeResolutionReview?.id); setStandardCloseDialogOpen(true); }}
+                    disabled={isSaving || activeTicketIsArchived}
+                  >
+                    {isActiveResolutionReviewer ? "Approve & close" : <><X className="h-4 w-4 mr-2" /> Close</>}
+                  </Button>
+                )}
                 <CloseTicketDialog
                   open={standardCloseDialogOpen}
                   onOpenChange={setStandardCloseDialogOpen}
@@ -9971,7 +10123,8 @@ const AgentDashboard = () => {
                   note={notes}
                   onNoteChange={setNotes}
                   isSaving={isSaving}
-                  onConfirm={(closureNotification) => saveTicket({
+                  approvingReview={Boolean(closeResolutionReviewId)}
+                  onConfirm={(closureNotification) => closeResolutionReviewId ? approveActiveResolution(closureNotification) : saveTicket({
                     status: "Closed",
                     statusReason: "Closed via Agent",
                     successMessage: closureNotification.send ? "Ticket closed. Email queued." : "Ticket closed without email.",
@@ -10034,7 +10187,7 @@ const AgentDashboard = () => {
               const closureFiles = getClosureEvidenceAttachments(attachments);
               const progressFiles = getProgressEvidenceAttachments(attachments);
               const internalNote = history.find((item) => (
-                (item.eventType === "internal_note" || item.eventType === "progress_evidence_added")
+                ["internal_note", "progress_evidence_added", "resolution_review_requested", "resolution_review_returned"].includes(item.eventType)
                 && getActivityPayloadTextValue(item.payload.note)
               ));
               const requesterNote = ticket.inquiry?.trim();
@@ -10843,6 +10996,7 @@ const AdminNotificationsPanel = ({
   escalationUpdates,
   decisionUpdates,
   notificationLog,
+  resolutionReviewQueue,
   activeTicketId,
   onDecision,
   onOpenTeamsCall,
@@ -10873,6 +11027,7 @@ const AdminNotificationsPanel = ({
   escalationUpdates: TicketSummary[];
   decisionUpdates: TicketSummary[];
   notificationLog: AdminNotificationLogItem[];
+  resolutionReviewQueue: ResolutionReviewQueueItem[];
   activeTicketId: string;
   onDecision: (ticket: TicketSummary, action: "accept" | "reject") => Promise<void>;
   onOpenTeamsCall: (ticket: TicketSummary) => Promise<void>;
@@ -10923,6 +11078,7 @@ const AdminNotificationsPanel = ({
     && escalationUpdates.length === 0
     && decisionUpdates.length === 0
     && notificationLog.length === 0
+    && resolutionReviewQueue.length === 0
   ) {
     return (
       <div>
@@ -10938,6 +11094,15 @@ const AdminNotificationsPanel = ({
     <div>
       {notificationsHeader}
       <div className="max-h-[420px] space-y-2 overflow-y-auto p-2">
+        {resolutionReviewQueue.map((item) => (
+          <Button key={item.reviewId} type="button" variant="outline" className="h-auto w-full justify-start"
+            onClick={() => void onOpenTicket(item.ticketId)}>
+            <span className="text-left">
+              <span className="block font-mono">{item.ticketId}</span>
+              <span className="block">Fixed · Awaiting your review</span>
+            </span>
+          </Button>
+        ))}
         {supportQueueTickets.length > 0 ? (
           <div className="px-1 pt-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
             New Support Queue
@@ -18187,7 +18352,10 @@ function normalizeQuickTicketStatusReason(statusReason: string) {
 function getDisplayedTicketStatusReason(source: {
   statusReason: string;
   technicalSubcategory?: string | null;
+  resolutionReview?: ResolutionReview | null;
 }) {
+  if (source.resolutionReview?.state === "pending") return `Awaiting review by ${source.resolutionReview.reviewerName}`;
+  if (source.resolutionReview?.state === "returned") return "Fix returned to support";
   if (!source.statusReason) {
     return "-";
   }
@@ -18202,7 +18370,9 @@ function getDisplayedTicketStatusReason(source: {
 function getDisplayedTicketStatus(source: {
   status: string;
   technicalSubcategory?: string | null;
+  resolutionReview?: ResolutionReview | null;
 }) {
+  if (source.resolutionReview?.state === "pending") return "Fixed";
   return source.status || "-";
 }
 
@@ -19846,6 +20016,9 @@ interface ActivityPayloadEntry {
 }
 
 const activityEventLabels: Record<string, string> = {
+  resolution_review_requested: "Marked fixed for review",
+  resolution_review_returned: "Fix returned to support",
+  resolution_review_approved: "Fix approved",
   assignment_changed: "Assignment Updated",
   chat_history_synced: "Chat History Synced",
   coverage_attachment_added: "Coverage Attachment Added",

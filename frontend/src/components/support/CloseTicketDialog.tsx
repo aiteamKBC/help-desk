@@ -35,6 +35,7 @@ export function CloseTicketForm({
   onClose,
   onConfirm,
   showHeader = true,
+  approvingReview = false,
 }: {
   open: boolean;
   ticketId: string;
@@ -44,6 +45,7 @@ export function CloseTicketForm({
   onClose: () => void;
   onConfirm: (notification: ClosureNotificationInput) => Promise<boolean>;
   showHeader?: boolean;
+  approvingReview?: boolean;
 }) {
   const [sendEmail, setSendEmail] = useState(false);
   const [draft, setDraft] = useState<ClosureEmailDraft | null>(null);
@@ -86,7 +88,8 @@ export function CloseTicketForm({
 
   const emailReady = !sendEmail || Boolean(draft?.available && subject.trim() && message.trim());
   const maxImageMb = sendEmail && draft ? (draft.maxImageMb ?? MAX_DEFAULT_EVIDENCE_IMAGE_MB) : MAX_CLOSURE_EVIDENCE_IMAGE_MB;
-  const canClose = meetsClosureEvidenceRequirement(trimmedNote, images) && emailReady && !validateClosureEvidenceImages(images, maxImageMb);
+  const canClose = (approvingReview || meetsClosureEvidenceRequirement(trimmedNote, images)) && emailReady && !validateClosureEvidenceImages(images, maxImageMb);
+  const closeLabel = approvingReview ? "Approve & close" : "Close ticket";
 
   async function confirm() {
     if (isSaving || !canClose) return;
@@ -97,8 +100,8 @@ export function CloseTicketForm({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {showHeader ? <DialogHeader className="shrink-0 border-b px-5 py-5 pr-12 sm:px-6">
-          <DialogTitle>Close Ticket {ticketId}</DialogTitle>
-          <DialogDescription>Record the internal reason, then choose whether the requester should receive an email.</DialogDescription>
+          <DialogTitle>{approvingReview ? "Approve and close" : "Close Ticket"} {ticketId}</DialogTitle>
+          <DialogDescription>{approvingReview ? "Confirm the fix and choose whether to email the requester." : "Record the internal reason, then choose whether the requester should receive an email."}</DialogDescription>
       </DialogHeader> : null}
 
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-6">
@@ -106,13 +109,13 @@ export function CloseTicketForm({
             <div className="flex items-baseline justify-between gap-3">
               <Label htmlFor={`close-note-${ticketId}`}>Internal note</Label>
               <span id={`close-note-count-${ticketId}`} className="text-xs tabular-nums text-muted-foreground">
-                {getClosureNoteLength(note)} / {MIN_CLOSURE_NOTE_LENGTH} characters{images.length ? " (optional)" : " minimum"}
+                {approvingReview ? "Optional" : `${getClosureNoteLength(note)} / ${MIN_CLOSURE_NOTE_LENGTH} characters${images.length ? " (optional)" : " minimum"}`}
               </span>
             </div>
             <Textarea id={`close-note-${ticketId}`} className="min-h-36 resize-y" value={note} onChange={(event) => onNoteChange(event.target.value)}
               placeholder="Describe what you fixed or verified..." disabled={isSaving}
               aria-describedby={`close-evidence-requirement-${ticketId} close-note-count-${ticketId}`} />
-            <p id={`close-evidence-requirement-${ticketId}`} className="text-sm font-medium">{closureEvidenceRequirement}</p>
+            <p id={`close-evidence-requirement-${ticketId}`} className="text-sm font-medium">{approvingReview ? "The fix submitted for review is already recorded on this ticket." : closureEvidenceRequirement}</p>
             <p className="text-xs text-muted-foreground">Visible to support staff only. It is never copied into the email.</p>
           </div>
 
@@ -170,7 +173,7 @@ export function CloseTicketForm({
           <Button type="button" variant="outline" onClick={onClose} disabled={isSaving}>Cancel</Button>
           <Button type="button" variant="destructive" onClick={() => void confirm()} disabled={isSaving || !canClose}>
             {isSaving ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : <X className="mr-2 h-4 w-4" />}
-            {sendEmail ? "Close ticket & queue email" : "Close ticket without email"}
+            {sendEmail ? `${closeLabel} & queue email` : `${closeLabel} without email`}
           </Button>
         </DialogFooter>
     </div>
@@ -185,6 +188,7 @@ export function CloseTicketDialog({
   onNoteChange,
   isSaving,
   onConfirm,
+  approvingReview,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -193,12 +197,13 @@ export function CloseTicketDialog({
   onNoteChange: (value: string) => void;
   isSaving: boolean;
   onConfirm: (notification: ClosureNotificationInput) => Promise<boolean>;
+  approvingReview?: boolean;
 }) {
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !isSaving && onOpenChange(nextOpen)}>
       <DialogContent className="flex max-h-[92dvh] w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
         <CloseTicketForm open={open} ticketId={ticketId} note={note} onNoteChange={onNoteChange}
-          isSaving={isSaving} onClose={() => onOpenChange(false)} onConfirm={onConfirm} />
+          isSaving={isSaving} onClose={() => onOpenChange(false)} onConfirm={onConfirm} approvingReview={approvingReview} />
       </DialogContent>
     </Dialog>
   );
