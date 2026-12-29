@@ -11068,6 +11068,7 @@ def serialize_ticket_summary(row: dict[str, Any]) -> dict[str, Any]:
         "notifySubmittedForLearner": normalize_bool(submitted_for_payload.get("notifyByEmail")) if submitted_for_payload else False,
         "inquiryPreview": sanitize_text(row.get("inquiry")),
         "status": row["status"],
+        "isReopened": row["status"] == "Open" and normalize_bool(row.get("is_reopened")),
         "statusReason": row.get("status_reason") or "",
         "canRequestResolutionReview": ticket_can_request_resolution_review(row),
         "resolutionReview": (get_ticket_resolution_review(row) or None) if row["status"] != "Closed" else None,
@@ -16799,6 +16800,13 @@ def get_admin_ticket_sql_select_clause() -> str:
           t.submitted_for_learner_id,
           t.status,
           t.status_reason,
+          CASE WHEN t.status = 'Open' THEN COALESCE((
+            SELECT entry.payload->>'from' = 'Closed' AND entry.payload->>'to' = 'Open'
+            FROM ticket_history entry
+            WHERE entry.ticket_id = t.id AND entry.event_type = 'status_changed'
+            ORDER BY entry.created_at DESC, entry.id DESC
+            LIMIT 1
+          ), FALSE) ELSE FALSE END AS is_reopened,
           t.priority,
           t.assigned_team,
           t.ticket_type,

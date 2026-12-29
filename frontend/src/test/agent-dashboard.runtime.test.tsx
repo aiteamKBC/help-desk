@@ -491,6 +491,98 @@ function buildRuntimeTicketDetail(ticketId: string) {
 }
 
 describe("AgentDashboard runtime", () => {
+  it("distinguishes a reopened ticket from a ticket opened for the first time in the dashboard and activity log", async () => {
+    const base = buildRuntimeTicketDetail("KBC-000001");
+    let ticket = { ...base.ticket, status: "Closed", statusReason: "Closed via Agent", isReopened: false };
+    const firstOpen = { ...base.ticket, id: "KBC-FIRST-OPEN", status: "Open" };
+    const note = "The learner reported that the issue returned.";
+    const writes: unknown[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/admin/tickets/KBC-000001" && init?.method === "PATCH") {
+        writes.push(JSON.parse(String(init.body)));
+        ticket = { ...ticket, status: "Open", statusReason: "", isReopened: true };
+        return Response.json({ ...base, ticket });
+      }
+      if (url === "/api/admin/tickets/KBC-000001") {
+        return Response.json({
+          ...base, ticket,
+          history: [{ id: 1, eventType: "status_changed", actorLabel: "Ayman Badewi",
+            payload: { from: "Closed", to: "Open" }, createdAt: "2026-12-28T10:00:00Z" }],
+        });
+      }
+      if (url.startsWith("/api/admin/tickets") && !url.includes("/metrics")) {
+        return Response.json({ tickets: [ticket, firstOpen] });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+    render(<MemoryRouter initialEntries={["/admin"]}><AgentDashboard /></MemoryRouter>);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Change status for KBC-000001" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Reason for status change" }), { target: { value: note } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm change" }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Change status for KBC-000001" })).toHaveTextContent("Reopened"));
+    expect(screen.getByRole("button", { name: "Change status for KBC-FIRST-OPEN" })).toHaveTextContent(/^Open$/);
+    expect(writes).toEqual([{ status: "Open", note }]);
+
+    fireEvent.click(screen.getByText("KBC-000001", { exact: true }));
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "History" }), { button: 0 });
+    const activity = await screen.findByRole("tabpanel", { name: "History" });
+    expect(within(activity).getByText("Reopened")).toBeVisible();
+    expect(within(activity).getByText("Status moved from Closed to Open")).toBeVisible();
+  });
+
+  it("shows ticket changes in History with optional details and collapsed system activity", async () => {
+    const detail = {
+      ...buildRuntimeTicketDetail("KBC-000001"),
+      history: [
+        {
+          id: 3, eventType: "ticket_created_operations_notified", actorType: "system", actorLabel: "support_notification",
+          payload: { webhookStatus: 200 }, createdAt: "2026-12-28T10:05:00Z",
+        },
+        {
+          id: 2, eventType: "assignment_changed", actorType: "admin", actorLabel: "Review Agent",
+          payload: { fromAgentName: "Sam Agent", toAgentName: "Riley Agent", toAgentId: 78, toAgentEmail: "riley@example.com" },
+          createdAt: "2026-12-28T10:04:00Z",
+        },
+        {
+          id: 1, eventType: "resolution_review_returned", actorType: "admin", actorLabel: "Review Agent",
+          payload: { returnReason: "The issue still occurs on the learner account." }, createdAt: "2026-12-28T10:03:00Z",
+        },
+      ],
+    };
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/admin/tickets/KBC-000001") return Response.json(detail);
+      return originalFetch(input, init);
+    }) as typeof fetch;
+    render(<MemoryRouter initialEntries={["/admin"]}><AgentDashboard /></MemoryRouter>);
+
+    fireEvent.click(await screen.findByText("KBC-000001", { exact: true }));
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "History" }), { button: 0 });
+    const panel = within(await screen.findByRole("tabpanel", { name: "History" }));
+    const entries = panel.getAllByRole("listitem");
+    expect(entries[0]).toHaveTextContent("Reassigned from Sam Agent to Riley Agent");
+    expect(entries[0]).toHaveTextContent("Review Agent");
+    expect(entries[1]).toHaveTextContent("The issue still occurs on the learner account.");
+    expect(panel.queryByText("Assigned Agent ID")).not.toBeInTheDocument();
+    expect(panel.queryByText("riley@example.com")).not.toBeInTheDocument();
+    expect(panel.queryByText("Operations Notified")).not.toBeInTheDocument();
+
+    const details = panel.getByRole("button", { name: /Details for Reassigned/ });
+    fireEvent.click(details);
+    expect(panel.getByText("Assigned Agent ID")).toBeVisible();
+    expect(panel.getByText("riley@example.com")).toBeVisible();
+    fireEvent.click(panel.getByRole("button", { name: /System activity/ }));
+    expect(panel.getByText("Operations Notified")).toBeVisible();
+    expect(panel.queryByText("Webhook Status")).not.toBeInTheDocument();
+    fireEvent.click(panel.getByRole("button", { name: "Details for Operations Notified" }));
+    expect(panel.getByText("Webhook Status")).toBeVisible();
+  });
+
   it("can mark an eligible ticket fixed while keeping direct close available", async () => {
     const base = buildRuntimeTicketDetail("KBC-000001");
     const note = "Reset the account and verified that the learner can sign in again.";

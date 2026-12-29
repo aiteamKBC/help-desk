@@ -108,7 +108,7 @@ export function TicketStatusEditor({ ticketId, status, label, disabled, onConfir
                     setNextStatus(value);
                     setError("");
                   }}>
-                  {value}
+                  {status === "Closed" && value === "Open" ? "Reopen" : value}
                 </Button>
               ))}
             </div>

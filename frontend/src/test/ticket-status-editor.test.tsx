@@ -94,7 +94,7 @@ it("does not submit an already closed ticket again and still allows reopening", 
 
   expect(screen.queryByRole("switch", { name: "Send closure email" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Confirm change" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: /^Open$/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Reason for status change" }), { target: { value: "Needs another review" } });
   fireEvent.click(screen.getByRole("button", { name: "Confirm change" }));
 

@@ -85,6 +85,7 @@ import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import {
@@ -341,6 +342,7 @@ interface TicketSummary {
   notifySubmittedForLearner?: boolean;
   inquiryPreview: string;
   status: "Open" | "Pending" | "Closed";
+  isReopened?: boolean;
   statusReason: string;
   canRequestResolutionReview?: boolean;
   resolutionReview?: ResolutionReview | null;
@@ -1613,6 +1615,8 @@ const AgentDashboard = () => {
   const hasFullAdminAccess = hasFullAdminDashboardAccess(accessSession);
   const activeResolutionReview = activeDetail?.ticket.resolutionReview?.state === "pending" ? activeDetail.ticket.resolutionReview : null;
   const isActiveResolutionReviewer = hasFullAdminAccess && Boolean(activeResolutionReview && activeResolutionReview.reviewerId === accessSession?.id);
+  const activeTicketIsReopened = Boolean(activeDetail && getDisplayedTicketStatus(activeDetail.ticket) === "Reopened");
+  const openStatusOptionLabel = activeDetail?.ticket.status === "Closed" ? "Reopen" : activeTicketIsReopened ? "Reopened" : "Open";
   const hasAnyTeamDashboardAccess = hasAnyTeamRoutingDashboardAccess(accessSession);
   const hasSupportDashboardAccess = hasSupportTeamDashboardAccess(accessSession);
   const hasLearningPlanDashboardAccess = hasLearningPlanTeamDashboardAccess(accessSession);
@@ -6926,7 +6930,7 @@ const AgentDashboard = () => {
     if (reviewId) setResolutionReviewQueue((items) => items?.filter((item) => item.ticketId !== ticket.id) ?? null);
     void loadDashboardTicketPage({ silent: true });
     void loadDashboardMetrics({ silent: true });
-    toast.success(reviewId ? "Fix approved and ticket closed." : `Ticket ${ticket.id} changed to ${payload.ticket.status}`);
+    toast.success(reviewId ? "Fix approved and ticket closed." : `Ticket ${ticket.id} changed to ${getDisplayedTicketStatus(payload.ticket)}`);
   }
 
   async function approveActiveResolution(closureNotification: ClosureNotificationInput) {
@@ -9597,8 +9601,9 @@ const AgentDashboard = () => {
                     </span>
                   ) : null}
                 </SheetTitle>
-                <SheetDescription>
+                <SheetDescription className="flex flex-wrap items-center gap-2">
                   {getRequesterDisplayName(activeDetail.ticket, activeDetail.ticket.email || "-")} - {formatTicketHeaderCategoryLabel(activeDetail.ticket.category, activeDetail.ticket.technicalSubcategory)}
+                  {activeTicketIsReopened && <StatusBadge status="Reopened" />}
                 </SheetDescription>
               </SheetHeader>
 
@@ -9679,7 +9684,7 @@ const AgentDashboard = () => {
                       <FileText className="mr-2 h-4 w-4" /> Documentation
                     </TabsTrigger>
                     <TabsTrigger value="activity">
-                      <Clock className="mr-2 h-4 w-4" /> Activity Log
+                      <Clock className="mr-2 h-4 w-4" /> History
                     </TabsTrigger>
                     <TabsTrigger value="details">
                       <TicketIcon className="mr-2 h-4 w-4" /> Ticket Details
@@ -9856,11 +9861,8 @@ const AgentDashboard = () => {
                     )}
                   </TabsContent>
 
-                  <TabsContent value="activity" className="space-y-5">
-                    <section>
-                      <Label className="mb-1.5 block">Activity log</Label>
-                      <ActivityLogTimeline history={activeDetail.history} />
-                    </section>
+                  <TabsContent value="activity">
+                    <TicketHistory history={activeDetail.history} />
                   </TabsContent>
 
                   <TabsContent value="details" className="space-y-5">
@@ -9875,7 +9877,9 @@ const AgentDashboard = () => {
                           <SelectTrigger><SelectValue /></SelectTrigger>
                           <SelectContent>
                             {statuses.map((status) => (
-                              <SelectItem key={status} value={status}>{status}</SelectItem>
+                              <SelectItem key={status} value={status}>
+                                {status === "Open" ? openStatusOptionLabel : status}
+                              </SelectItem>
                             ))}
                           </SelectContent>
                         </Select>
@@ -13410,7 +13414,7 @@ const CoverageTicketWorkspace = ({
             <FileText className="mr-2 h-4 w-4" /> Documentation
           </TabsTrigger>
           <TabsTrigger value="activity" className="h-11 rounded-xl border border-transparent bg-transparent text-sm font-semibold data-[state=active]:border-primary/15 data-[state=active]:bg-primary/[0.08] data-[state=active]:text-primary">
-            <Clock className="mr-2 h-4 w-4" /> Activity Log
+            <Clock className="mr-2 h-4 w-4" /> History
           </TabsTrigger>
           <TabsTrigger value="details" className="h-11 rounded-xl border border-transparent bg-transparent text-sm font-semibold data-[state=active]:border-primary/15 data-[state=active]:bg-primary/[0.08] data-[state=active]:text-primary">
             <TicketIcon className="mr-2 h-4 w-4" /> Ticket Details
@@ -14546,11 +14550,8 @@ const CoverageTicketWorkspace = ({
       </div>
         </TabsContent>
 
-        <TabsContent value="activity" className="space-y-4">
-          <section>
-            <Label className="mb-1.5 block">Activity log</Label>
-            <ActivityLogTimeline history={history} />
-          </section>
+        <TabsContent value="activity">
+          <TicketHistory history={history} />
         </TabsContent>
 
         <TabsContent value="details" className="space-y-4">
@@ -16704,101 +16705,121 @@ const TeamTransferMenu = ({
   );
 };
 
-const ActivityLogTimeline = ({
-  history,
-}: {
-  history: HistoryItem[];
-}) => {
+function isSystemHistoryEvent(eventType: string) {
+  if (eventType === "escalation_notified") return false;
+  if (["chat_history_synced", "sla_changed", "closure_email_requested", "closure_email_skipped"].includes(eventType)) return true;
+  return /(?:_notified|_notification_(?:sent|delivered|failed)|_email_(?:sent|failed|pending|retry)|_mail_failed|_webhook_(?:delivered|failed))$/.test(eventType);
+}
+
+function TicketHistory({ history }: { history: HistoryItem[] }) {
   if (history.length === 0) {
     return (
-      <div className="rounded-2xl border bg-card/60 px-4 py-5 text-sm text-muted-foreground">
-        No activity has been recorded yet.
-      </div>
+      <p className="rounded-xl border px-4 py-5 text-sm text-muted-foreground">No ticket history yet.</p>
     );
   }
 
+  const ticketEvents: HistoryItem[] = [];
+  const systemEvents: HistoryItem[] = [];
+  for (const item of history) {
+    if (isSystemHistoryEvent(item.eventType)) {
+      systemEvents.push(item);
+    } else {
+      ticketEvents.push(item);
+    }
+  }
+
   return (
-    <div className="rounded-2xl border bg-card/50 p-4 shadow-soft">
-      <div className="relative pr-1">
-        <div className="absolute bottom-0 left-[11px] top-2 w-px bg-border" />
-        <div className="space-y-4">
-          {history.map((item) => (
-            <ActivityLogItemCard key={item.id} item={item} />
-          ))}
-        </div>
-      </div>
+    <div className="space-y-3">
+      {ticketEvents.length > 0 && (
+        <ol className="divide-y rounded-xl border bg-card">
+          {ticketEvents.map((item) => <TicketHistoryEntry key={item.id} item={item} />)}
+        </ol>
+      )}
+      {systemEvents.length > 0 && (
+        <Collapsible className="rounded-xl border bg-card">
+          <CollapsibleTrigger className="group flex w-full items-center gap-2 rounded-xl px-4 py-3 text-left text-sm font-medium hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <ChevronRight aria-hidden="true" className="h-4 w-4 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
+            System activity
+            <span className="text-xs tabular-nums text-muted-foreground">({systemEvents.length})</span>
+          </CollapsibleTrigger>
+          <CollapsibleContent asChild>
+            <ol className="divide-y border-t">
+              {systemEvents.map((item) => <TicketHistoryEntry key={item.id} item={item} />)}
+            </ol>
+          </CollapsibleContent>
+        </Collapsible>
+      )}
     </div>
   );
-};
+}
 
-const ActivityLogItemCard = ({
-  item,
-}: {
-  item: HistoryItem;
-}) => {
+function TicketHistoryEntry({ item }: { item: HistoryItem }) {
   const payloadEntries = buildActivityPayloadEntries(item.payload);
+  const summary = getActivityEventSummary(item);
   const tone = getActivityEventTone(item.eventType);
+  const wasReopened = item.eventType === "status_changed" && item.payload.from === "Closed" && item.payload.to === "Open";
+  const note = getActivityPayloadTextValue(item.payload.returnReason) || getActivityPayloadTextValue(item.payload.note);
 
   return (
-    <div className="relative pl-8">
-      <span className={cn("absolute left-0 top-5 h-[22px] w-[22px] rounded-full border-[5px] border-background", tone.dotClassName)} />
-      <div className="rounded-2xl border bg-background/95 p-4 shadow-soft">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <span className={cn("inline-flex rounded-full border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.14em]", tone.badgeClassName)}>
-              {getActivityEventLabel(item.eventType)}
-            </span>
-            <div className="mt-2 text-sm font-medium text-foreground">
-              {getActivityEventSummary(item)}
+    <Collapsible asChild>
+      <li className="px-3 py-3 sm:px-4">
+        <div className="flex items-start gap-2 sm:gap-3">
+          <span aria-hidden="true" className={cn("mt-2 h-2 w-2 shrink-0 rounded-full", tone.dotClassName)} />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              {wasReopened && <StatusBadge status="Reopened" />}
+              <p className="break-words text-sm font-medium">{summary}</p>
             </div>
-            <div className="mt-1 text-xs text-muted-foreground">
-              {formatActivityActorLabel(item)}
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs leading-5 text-muted-foreground">
+              <span className="break-words">{formatActivityActorLabel(item)}</span>
+              <span aria-hidden="true">·</span>
+              <time dateTime={item.createdAt} className="tabular-nums">{formatDateTime(item.createdAt)}</time>
             </div>
+            {note && <p className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-sm leading-5 text-muted-foreground">{note}</p>}
           </div>
-          <div className="text-right text-xs text-muted-foreground">
-            {formatDateTime(item.createdAt)}
-          </div>
+          {payloadEntries.length > 0 && (
+            <CollapsibleTrigger asChild>
+              <Button type="button" size="sm" variant="ghost" aria-label={`Details for ${summary}`}
+                className="group h-7 shrink-0 gap-1 px-2 text-xs text-muted-foreground">
+                Details
+                <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 transition-transform group-data-[state=open]:rotate-180" />
+              </Button>
+            </CollapsibleTrigger>
+          )}
         </div>
 
-        {payloadEntries.length > 0 ? (
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            {payloadEntries.map((entry) => (
-              <ActivityPayloadField key={`${item.id}-${entry.key}`} entry={entry} />
-            ))}
-          </div>
-        ) : null}
-      </div>
-    </div>
+        {payloadEntries.length > 0 && (
+          <CollapsibleContent>
+            <dl className="ml-5 mt-2 grid gap-x-6 gap-y-3 rounded-lg bg-muted/50 px-3 py-3 text-sm sm:grid-cols-2">
+              {payloadEntries.map((entry) => <ActivityPayloadField key={entry.key} entry={entry} />)}
+            </dl>
+          </CollapsibleContent>
+        )}
+      </li>
+    </Collapsible>
   );
-};
+}
 
 const ActivityPayloadField = ({
   entry,
 }: {
   entry: ActivityPayloadEntry;
 }) => (
-  <div className={cn("rounded-xl border bg-secondary/25 px-3 py-3", entry.kind === "multiline" && "sm:col-span-2")}>
-    <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+  <div className={cn("min-w-0", entry.kind === "multiline" && "sm:col-span-2")}>
+    <dt className="text-xs text-muted-foreground">
       {entry.label}
-    </div>
-    {entry.kind === "link" ? (
-      <a
-        href={entry.value}
-        target="_blank"
-        rel="noreferrer"
-        className="mt-1 block break-all text-sm font-medium leading-6 text-primary underline-offset-4 hover:underline"
-      >
-        {entry.value}
-      </a>
-    ) : (
-      <div className={cn(
-        "mt-1 text-sm font-medium text-foreground",
-        entry.kind === "mono" && "break-all font-mono text-[13px]",
-        entry.kind === "multiline" ? "whitespace-pre-wrap leading-6" : "break-words",
-      )}>
-        {entry.value}
-      </div>
-    )}
+    </dt>
+    <dd className={cn(
+      "mt-0.5 break-words",
+      entry.kind === "mono" && "font-mono text-xs",
+      entry.kind === "multiline" && "whitespace-pre-wrap",
+    )}>
+      {entry.kind === "link" ? (
+        <a href={entry.value} target="_blank" rel="noreferrer" className="break-all text-primary hover:underline">
+          {entry.value}
+        </a>
+      ) : entry.value}
+    </dd>
   </div>
 );
 
@@ -18369,10 +18390,12 @@ function getDisplayedTicketStatusReason(source: {
 
 function getDisplayedTicketStatus(source: {
   status: string;
+  isReopened?: boolean;
   technicalSubcategory?: string | null;
   resolutionReview?: ResolutionReview | null;
 }) {
   if (source.resolutionReview?.state === "pending") return "Fixed";
+  if (source.status === "Open" && source.isReopened) return "Reopened";
   return source.status || "-";
 }
 
@@ -20048,6 +20071,8 @@ const activityEventLabels: Record<string, string> = {
   ticket_updated: "Ticket Updated",
   coverage_ticket_operations_notified: "Operations Notified",
   coverage_ticket_operations_notification_failed: "Operations Notification Failed",
+  ticket_created_operations_notified: "Operations Notified",
+  ticket_created_operations_notification_failed: "Operations Notification Failed",
   coverage_tutor_requested: "Tutor Requested",
   coverage_tutor_follow_up_sent: "Tutor Files Sent",
   coverage_tutor_follow_up_webhook_delivered: "Tutor Files Delivered",
@@ -20212,6 +20237,10 @@ function getActivityEventSummary(item: HistoryItem) {
   const fileCount = getActivityPayloadTextValue(item.payload.fileCount);
 
   switch (item.eventType) {
+    case "resolution_review_requested": {
+      const reviewer = getActivityPayloadTextValue(item.payload.reviewerName);
+      return reviewer ? `Fix sent to ${reviewer} for review` : "Marked fixed for review";
+    }
     case "documentation_card_created":
       return cardTitle ? `Documentation card created: ${cardTitle}` : "Documentation card created";
     case "documentation_card_updated":
@@ -20392,11 +20421,8 @@ function getAdminNotificationLogDetail(item: AdminNotificationLogItem) {
 
 function formatActivityActorLabel(item: HistoryItem) {
   const actorLabel = (item.actorLabel || "").trim();
-  if (actorLabel) {
-    return `Source: ${actorLabel}`;
-  }
-
-  return `Source: ${humanizeEvent((item.actorType || "system").replace(/\s+/g, "_"))}`;
+  if (actorLabel && item.actorType !== "system") return actorLabel;
+  return humanizeEvent((actorLabel || item.actorType || "system").replace(/\s+/g, "_"));
 }
 
 function buildActivityPayloadEntries(payload: Record<string, unknown>) {
