@@ -916,9 +916,9 @@ def ticket_is_awaiting_resolution_review(ticket: dict[str, Any]) -> bool:
     return get_ticket_resolution_review(ticket).get("state") == "pending"
 
 
-def is_resolution_review_requester(email: Any) -> bool:
-    pilot_email = normalize_email(settings.SUPPORT_RESOLUTION_REVIEW_EMAIL)
-    return bool(pilot_email and normalize_email(email) == pilot_email)
+def is_configured_resolution_reviewer(email: Any) -> bool:
+    reviewer_email = normalize_email(settings.SUPPORT_RESOLUTION_REVIEW_EMAIL)
+    return bool(reviewer_email and normalize_email(email) == reviewer_email)
 
 
 def ticket_can_request_resolution_review(ticket: dict[str, Any]) -> bool:
@@ -926,7 +926,6 @@ def ticket_can_request_resolution_review(ticket: dict[str, Any]) -> bool:
         ticket.get("status") in {"Open", "Pending"}
         and not normalize_bool(ticket.get("is_archived"))
         and not is_coverage_ticket_record(ticket)
-        and is_resolution_review_requester(ticket.get("learner_email"))
         and not ticket_is_awaiting_resolution_review(ticket)
         and not get_pending_transfer_request(ticket.get("metadata"))
     )
@@ -13177,11 +13176,11 @@ def sync_open_ticket_inactivity(
           t.created_at,
           t.closed_at,
           t.conversation_id,
+          t.technical_subcategory,
           c.status AS conversation_status,
           c.metadata AS conversation_metadata,
           c.last_message_at,
           l.full_name AS learner_name,
-          l.email AS learner_email,
           lm.role AS last_message_role,
           lm.content AS last_message_content,
           lm.metadata AS last_message_metadata,
@@ -13208,10 +13207,13 @@ def sync_open_ticket_inactivity(
     )
 
     result = {"scanned": len(tickets), "reminded": 0, "closed": 0}
+    if _CHAT_INACTIVITY_REMINDER_MINUTES <= 0 and _CHAT_INACTIVITY_AUTO_CLOSE_MINUTES <= 0:
+        return result
+
     for ticket in tickets:
         if ticket_is_awaiting_resolution_review(ticket):
             continue
-        if ticket_can_request_resolution_review(ticket):
+        if not is_coverage_ticket_record(ticket):
             with transaction.atomic():
                 current = run_query_one("SELECT status, metadata FROM tickets WHERE id = %s FOR UPDATE", [ticket["id"]])
                 if not current:
@@ -17687,7 +17689,7 @@ def list_admin_notifications(actor_username: Any, instance_id: Any, *, limit: An
     ][:resolved_limit]
 
     result = {"notifications": [serialize_admin_notification_log_item(row) for row in notifications]}
-    if actor_has_admin_dashboard_access(actor) and is_resolution_review_requester(actor.get("email")):
+    if actor_has_admin_dashboard_access(actor) and is_configured_resolution_reviewer(actor.get("email")):
         result["resolutionReviewQueue"] = run_query(
             """
             SELECT public_id AS "ticketId", subject, metadata->'resolution_review'->>'id' AS "reviewId"
@@ -17797,7 +17799,7 @@ def add_ticket_evidence(
 def update_ticket_resolution_review(
     public_id: str, actor: dict[str, Any] | None, *, action: str, review_id: str, note: str, images: list[Any],
 ) -> dict[str, Any]:
-    if not actor or not actor_has_admin_dashboard_access(actor):
+    if not is_active_staff_support_account(actor):
         raise ApiError(403, "You do not have permission to edit resolution reviews.")
     if len(note) > 5000:
         raise ApiError(400, "The review note is too long.")
@@ -17813,10 +17815,9 @@ def update_ticket_resolution_review(
         with transaction.atomic():
             ticket = run_query_one(
                 """
-                SELECT t.id, t.public_id, t.status, t.is_archived, t.metadata, t.category,
-                       t.technical_subcategory, t.assigned_team, l.email AS learner_email
+                SELECT t.id, t.public_id, t.status, t.is_archived, t.metadata,
+                       t.technical_subcategory, t.assigned_team
                 FROM tickets t
-                LEFT JOIN learners l ON l.id = t.learner_id
                 WHERE t.public_id = %s
                 FOR UPDATE OF t
                 """,
@@ -17836,8 +17837,6 @@ def update_ticket_resolution_review(
                 reviewer = fetch_staff_admin_account_by_email(settings.SUPPORT_RESOLUTION_REVIEW_EMAIL)
                 if not reviewer:
                     raise ApiError(409, "The resolution reviewer does not have an active admin account.")
-                if int(reviewer["id"]) == int(actor["id"]):
-                    raise ApiError(409, "You can close this ticket directly when you are its reviewer.")
                 review = {
                     "id": str(uuid4()), "state": "pending",
                     "reviewerId": int(reviewer["id"]), "reviewerName": reviewer.get("full_name") or reviewer["username"],

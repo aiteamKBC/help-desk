@@ -583,7 +583,13 @@ describe("AgentDashboard runtime", () => {
     expect(panel.getByText("Webhook Status")).toBeVisible();
   });
 
-  it("can mark an eligible ticket fixed while keeping direct close available", async () => {
+  it.each(["admin", "agent", "reviewer"] as const)("lets a %s mark an eligible ticket fixed", async (account) => {
+    const reviewerEmail = "aya.khater@kentbusinesscollege.com";
+    if (account === "agent") {
+      setRuntimeAdminSession({ role: "agent", legacyAdminAccess: false, entraDirectoryAdmin: false });
+    } else if (account === "reviewer") {
+      setRuntimeAdminSession({ id: 78, username: "aya.khater", fullName: "Aya Khater", email: reviewerEmail });
+    }
     const base = buildRuntimeTicketDetail("KBC-000001");
     const note = "Reset the account and verified that the learner can sign in again.";
     const resolutionReview = {
@@ -591,7 +597,7 @@ describe("AgentDashboard runtime", () => {
       fixedByName: "Ayman Badewi", fixedAt: "2026-06-14T10:00:00Z", note, attachmentIds: [],
     };
     let ticket = {
-      ...base.ticket, email: "aya.khater@kentbusinesscollege.com", canRequestResolutionReview: true,
+      ...base.ticket, email: account === "reviewer" ? reviewerEmail : base.ticket.email, canRequestResolutionReview: true,
       resolutionReview: null as typeof resolutionReview | null,
     };
     const originalFetch = globalThis.fetch;
@@ -608,15 +614,20 @@ describe("AgentDashboard runtime", () => {
     }) as typeof fetch;
     render(<MemoryRouter initialEntries={["/admin"]}><AgentDashboard /></MemoryRouter>);
 
-    const trigger = await screen.findByRole("button", { name: "Change status for KBC-000001" });
+    const triggerName = account === "agent" ? "Fix actions for KBC-000001" : "Change status for KBC-000001";
+    const trigger = await screen.findByRole("button", { name: triggerName });
     fireEvent.click(trigger);
-    expect(screen.getByRole("button", { name: /^Closed$/ })).toBeEnabled();
+    if (account === "agent") {
+      expect(screen.queryByRole("button", { name: /^Closed$/ })).not.toBeInTheDocument();
+    } else {
+      expect(screen.getByRole("button", { name: /^Closed$/ })).toBeEnabled();
+    }
     fireEvent.click(screen.getByRole("button", { name: "Mark as fixed" }));
     const dialog = await screen.findByRole("dialog", { name: /Mark as fixed/ });
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Fix note" }), { target: { value: note } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Mark as fixed" }));
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Change status for KBC-000001" })).toHaveTextContent("Fixed"));
+    await waitFor(() => expect(screen.getByRole("button", { name: triggerName })).toHaveTextContent("Fixed"));
     expect(writes).toEqual([{ resolutionReviewAction: "request", note }]);
     expect(screen.getByText("Awaiting review by Aya Khater")).toBeInTheDocument();
   });

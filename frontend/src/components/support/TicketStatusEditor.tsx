@@ -28,7 +28,9 @@ export function TicketStatusEditor({ ticketId, status, label, disabled, onConfir
   const [error, setError] = useState("");
   const inFlight = useRef(false);
   const isClosing = nextStatus === "Closed" && status !== "Closed";
-  const canSaveEvidence = Boolean(onSaveEvidence) && status !== "Closed" && nextStatus === status;
+  const canChangeStatus = !disabled && !pendingReviewerName;
+  const canOpen = !disabled || Boolean(onMarkFixed || onViewReview);
+  const canSaveEvidence = canChangeStatus && Boolean(onSaveEvidence) && status !== "Closed" && nextStatus === status;
 
   async function confirm() {
     if (inFlight.current || disabled || nextStatus === "Closed") return;
@@ -81,10 +83,10 @@ export function TicketStatusEditor({ ticketId, status, label, disabled, onConfir
         setOpen(value);
       }}>
         <DialogTrigger asChild>
-          <button type="button" disabled={disabled} aria-label={`Change status for ${ticketId}`}
+          <button type="button" disabled={!canOpen} aria-label={`${disabled && canOpen ? "Fix actions" : "Change status"} for ${ticketId}`}
             className="inline-flex items-center gap-1 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-default">
             <StatusBadge status={status} label={label} />
-            {!disabled && <ChevronDown className="h-3 w-3 text-muted-foreground" />}
+            {canOpen && <ChevronDown className="h-3 w-3 text-muted-foreground" />}
           </button>
         </DialogTrigger>
         <DialogContent className="flex max-h-[92dvh] w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl" showCloseButton={!saving}>
@@ -92,7 +94,7 @@ export function TicketStatusEditor({ ticketId, status, label, disabled, onConfir
             <DialogHeader>
               <DialogTitle>Update status · {ticketId}</DialogTitle>
               <DialogDescription>
-                {pendingReviewerName ? `Fixed · Awaiting review by ${pendingReviewerName}` : onSaveEvidence && status !== "Closed" ? "Change the status or save an internal note or evidence." : "Choose a status and record an internal note."}
+                {pendingReviewerName ? `Fixed · Awaiting review by ${pendingReviewerName}` : disabled ? "Mark the ticket fixed to send it for review." : onSaveEvidence && status !== "Closed" ? "Change the status or save an internal note or evidence." : "Choose a status and record an internal note."}
               </DialogDescription>
             </DialogHeader>
             <div className="flex flex-wrap gap-2" role="group" aria-label="New ticket status">
@@ -102,7 +104,7 @@ export function TicketStatusEditor({ ticketId, status, label, disabled, onConfir
               {onViewReview && (
                 <Button type="button" size="sm" onClick={() => { setOpen(false); onViewReview(); }}>View fix</Button>
               )}
-              {!pendingReviewerName && (["Open", "Pending", "Closed"] as const).map((value) => (
+              {canChangeStatus && (["Open", "Pending", "Closed"] as const).map((value) => (
                 <Button key={value} type="button" size="sm" variant={nextStatus === value ? "default" : "outline"}
                   aria-pressed={nextStatus === value} disabled={saving} onClick={() => {
                     setNextStatus(value);
@@ -117,7 +119,7 @@ export function TicketStatusEditor({ ticketId, status, label, disabled, onConfir
           {isClosing ? (
             <CloseTicketForm open={open} ticketId={ticketId} note={note} onNoteChange={setNote}
               isSaving={saving} onClose={() => setOpen(false)} onConfirm={confirmClose} showHeader={false} />
-          ) : !pendingReviewerName ? (
+          ) : canChangeStatus ? (
             <>
               <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-5 sm:px-6">
                 <Textarea aria-label={canSaveEvidence ? "Internal note" : "Reason for status change"}

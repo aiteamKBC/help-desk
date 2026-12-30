@@ -6878,8 +6878,7 @@ const AgentDashboard = () => {
   }
 
   function canMarkTicketFixed(ticket: TicketSummary) {
-    return hasFullAdminAccess && ticket.canRequestResolutionReview && !ticket.isArchived
-      && ticket.email.trim().toLowerCase() !== accessSession?.email?.trim().toLowerCase();
+    return Boolean(accessSession && ticket.canRequestResolutionReview && !ticket.isArchived);
   }
 
   function getTicketStatusReviewActions(ticket: TicketSummary) {
@@ -6905,7 +6904,11 @@ const AgentDashboard = () => {
       throw new Error(result?.message || "Could not update the review.");
     }
     syncDetailAcrossViews(result);
-    setResolutionReviewQueue((items) => items?.filter((item) => item.ticketId !== ticket.id) ?? null);
+    if (action === "return") {
+      setResolutionReviewQueue((items) => items?.filter((item) => item.ticketId !== ticket.id) ?? null);
+    } else if (result.ticket.resolutionReview?.reviewerId === accessSession?.id) {
+      void fetchNotificationLog().catch(() => {});
+    }
     void loadDashboardTicketPage({ silent: true });
     void loadDashboardMetrics({ silent: true });
     toast.success(action === "request" ? "Ticket marked fixed and sent for review." : "Ticket sent back to support.");
@@ -9481,12 +9484,17 @@ const AgentDashboard = () => {
                         headerClassName="border-violet-200/80 bg-violet-50/55"
                         contentClassName="min-h-0 flex-1 overflow-hidden"
                       >
-                        {consoleResolutionReviewPending && (
+                        {consoleResolutionReviewPending ? (
                           <Button type="button" size="sm" variant="outline"
                             onClick={() => void openTicket(consoleDetail.ticket.id, "details")}>
                             Fixed · View review
                           </Button>
-                        )}
+                        ) : canMarkTicketFixed(consoleDetail.ticket) ? (
+                          <Button type="button" size="sm"
+                            onClick={() => setResolutionReviewDialog({ ticket: consoleDetail.ticket, action: "request" })}>
+                            Mark as fixed
+                          </Button>
+                        ) : null}
                         <DocumentationWorkflowPanel
                           ticket={consoleDetail.ticket}
                           draft={documentationDraft}

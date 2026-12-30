@@ -33,10 +33,11 @@ class TicketResolutionReviewTests(SimpleTestCase):
             },
         })
 
-    def test_pilot_uses_requester_email_on_behalf_of_learner_and_keeps_coverage_in_its_workflow(self):
+    def test_requests_are_independent_of_requester_email_and_keep_coverage_in_its_workflow(self):
         ticket = self.make_ticket(submitted_for_learner_id=55, submitted_for_learner_email="learner@example.com")
         self.assertTrue(services.ticket_can_request_resolution_review(ticket))
-        self.assertFalse(services.ticket_can_request_resolution_review({**ticket, "learner_email": "other@example.com"}))
+        self.assertTrue(services.ticket_can_request_resolution_review({**ticket, "learner_email": "other@example.com"}))
+        self.assertTrue(services.ticket_can_request_resolution_review({**ticket, "learner_email": None}))
         self.assertFalse(services.ticket_can_request_resolution_review({**ticket, "technical_subcategory": "Coverage"}))
 
     def test_review_queue_is_scoped_to_the_reviewer_account(self):
@@ -51,20 +52,23 @@ class TicketResolutionReviewTests(SimpleTestCase):
         self.assertEqual(query.call_args.args[1], [str(self.reviewer["id"])])
 
     def test_inactivity_does_not_close_a_ticket_that_entered_review_since_the_queue_read(self):
-        queued = self.make_ticket(status="Open")
+        queued = self.make_ticket(status="Open", learner_email="other@example.com")
         locked = {**self.make_pending_ticket(), "status": "Open"}
         with (
+            patch.object(services, "_CHAT_INACTIVITY_AUTO_CLOSE_MINUTES", 4),
             patch.object(services.transaction, "atomic", return_value=nullcontext()),
             patch.object(services, "run_query", return_value=[queued]),
-            patch.object(services, "run_query_one", return_value=locked),
+            patch.object(services, "run_query_one", return_value=locked) as locked_query,
             patch.object(services, "apply_ticket_chat_history_sync") as sync_history,
         ):
             result = services.sync_open_ticket_inactivity(public_id=queued["public_id"])
         self.assertEqual(result, {"scanned": 1, "reminded": 0, "closed": 0})
+        locked_query.assert_called_once()
         sync_history.assert_not_called()
 
     def test_mark_fixed_persists_internal_review_evidence_without_closing_or_sending_mail(self):
-        ticket = self.make_ticket()
+        ticket = self.make_ticket(learner_email="other@example.com")
+        support_agent = {**self.agent, "role": "agent", "team_access_keys": [services.TICKET_RECEIVER_SCOPE_SUPPORT]}
         image = SimpleUploadedFile("proof.png", b"\x89PNG\r\n\x1a\nimage", content_type="image/png")
         connection = MagicMock()
         cursor = connection.cursor.return_value.__enter__.return_value
@@ -72,7 +76,7 @@ class TicketResolutionReviewTests(SimpleTestCase):
             patch.object(services.transaction, "atomic", return_value=nullcontext()),
             patch.object(services, "connection", connection),
             patch.object(services, "run_query_one", return_value=ticket),
-            patch.object(services, "fetch_actor_by_username", return_value=self.agent),
+            patch.object(services, "fetch_actor_by_username", return_value=support_agent),
             patch.object(services, "fetch_staff_admin_account_by_email", return_value=self.reviewer),
             patch.object(services, "store_uploaded_ticket_attachments", return_value=[{"storageKey": "proof.png"}]),
             patch.object(services, "insert_ticket_attachment_rows", return_value=[{"attachmentId": 12}]) as insert,
@@ -93,6 +97,30 @@ class TicketResolutionReviewTests(SimpleTestCase):
         self.assertEqual(insert.call_args.kwargs["metadata_overrides"]["source"], "progress_evidence")
         self.assertEqual(history.call_args.args[1], "resolution_review_requested")
         closure_email.assert_not_called()
+
+    def test_reviewer_can_mark_fixed_and_agents_are_limited_to_their_team_tickets(self):
+        ticket = self.make_ticket()
+        other_team_agent = {**self.agent, "role": "agent", "team_access_keys": [services.TICKET_RECEIVER_SCOPE_OPERATIONS]}
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        note = "Tested the fix and confirmed the learner can sign in."
+        with (
+            patch.object(services.transaction, "atomic", return_value=nullcontext()),
+            patch.object(services, "connection", connection),
+            patch.object(services, "run_query_one", return_value=ticket),
+            patch.object(services, "fetch_optional_account_team_access", return_value=False),
+            patch.object(services, "fetch_staff_admin_account_by_email", return_value=self.reviewer),
+            patch.object(services, "insert_history_event"),
+            patch.object(services, "fetch_admin_ticket_detail", return_value={"ticket": {"status": "Pending"}}),
+        ):
+            with self.assertRaisesMessage(services.ApiError, "You do not have permission to access this ticket"):
+                services.update_ticket_resolution_review(ticket["public_id"], other_team_agent, action="request", review_id="", note=note, images=[])
+            cursor.execute.assert_not_called()
+            services.update_ticket_resolution_review(ticket["public_id"], self.reviewer, action="request", review_id="", note=note, images=[])
+
+        review = json.loads(cursor.execute.call_args.args[1][0])["resolution_review"]
+        self.assertEqual(review["fixedById"], self.reviewer["id"])
+        self.assertEqual(review["reviewerId"], self.reviewer["id"])
 
     def test_only_reviewer_can_return_the_current_review_with_a_reason(self):
         ticket = self.make_pending_ticket()
