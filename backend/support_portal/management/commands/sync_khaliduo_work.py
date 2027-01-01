@@ -142,7 +142,7 @@ def finish(house, actor, team, claim):
                 {
                     "status": "Closed",
                     "actorUsername": actor["username"],
-                    "note": "Work completed and points approved in Khaliduo.",
+                    "note": "The linked task was completed and its points received final approval in Khaliduo.",
                 },
             )
             status = desk.run_query_one(

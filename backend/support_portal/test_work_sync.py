@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from django.core.management.base import CommandError
 from support_portal.management.commands import sync_khaliduo_work as sync
+from support_portal.services import MIN_CLOSURE_NOTE_LENGTH
 
 
 class WorkSyncTests(TestCase):
@@ -62,6 +63,10 @@ class WorkSyncTests(TestCase):
         self.assertTrue(sync.finish(uuid4(), actor, "Demo", claim))
         self.assertTrue(sync.finish(uuid4(), actor, "Demo", claim))
         desk.update_admin_ticket.assert_called_once()
+        payload = desk.update_admin_ticket.call_args.args[1]
+        self.assertGreaterEqual(len(" ".join(payload["note"].split())), MIN_CLOSURE_NOTE_LENGTH)
+        self.assertEqual(payload["status"], "Closed")
+        self.assertFalse(payload.get("sendClosureEmail"))
 
     @patch.object(sync.transaction, "atomic", side_effect=nullcontext)
     @patch.object(sync, "desk")
