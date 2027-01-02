@@ -644,6 +644,7 @@ describe("AgentDashboard runtime", () => {
       ...base,
       ticket: {
         ...base.ticket,
+        canRequestResolutionReview: false,
         resolutionReview: resolutionReview as typeof resolutionReview | null,
       },
     };
@@ -660,6 +661,7 @@ describe("AgentDashboard runtime", () => {
             ticket: {
               ...detail.ticket,
               status: action === "approve" ? "Closed" : detail.ticket.status,
+              canRequestResolutionReview: action === "return",
               resolutionReview: action === "return" && detail.ticket.resolutionReview
                 ? { ...detail.ticket.resolutionReview, state: "returned", returnReason: body.note }
                 : null,
@@ -669,7 +671,10 @@ describe("AgentDashboard runtime", () => {
         return Response.json(detail);
       }
       if (url.startsWith("/api/admin/notifications")) {
-        return Response.json({ notifications: [], resolutionReviewQueue: [{ ticketId: "KBC-000001", subject: "Login issue", reviewId: "review-1" }] });
+        const resolutionReviewQueue = detail.ticket.resolutionReview?.state === "pending"
+          ? [{ ticketId: "KBC-000001", subject: "Login issue", reviewId: "review-1" }]
+          : [];
+        return Response.json({ notifications: [], resolutionReviewQueue });
       }
       return originalFetch(input, init);
     }) as typeof fetch;
@@ -687,16 +692,69 @@ describe("AgentDashboard runtime", () => {
         status: "Closed", resolutionReviewAction: "approve", resolutionReviewId: "review-1",
       })]));
     } else {
-      fireEvent.click(screen.getByRole("button", { name: "Send back" }));
-      const dialog = await screen.findByRole("dialog", { name: /Send back/ });
-      fireEvent.change(within(dialog).getByRole("textbox", { name: "Return reason" }), { target: { value: "Learner still cannot log in." } });
-      fireEvent.click(within(dialog).getByRole("button", { name: "Send back" }));
+      fireEvent.click(screen.getByRole("button", { name: "Reject fix" }));
+      const dialog = await screen.findByRole("dialog", { name: /Reject fix/ });
+      const rejectButton = within(dialog).getByRole("button", { name: "Reject fix" });
+      expect(rejectButton).toBeDisabled();
+      fireEvent.change(within(dialog).getByRole("textbox", { name: "Rejection reason" }), { target: { value: "Learner still cannot log in." } });
+      fireEvent.click(rejectButton);
       await waitFor(() => expect(writes).toEqual([{
         resolutionReviewAction: "return", resolutionReviewId: "review-1", note: "Learner still cannot log in.",
       }]));
       expect(await screen.findByText("Learner still cannot log in.")).toBeVisible();
+      expect(screen.getByRole("heading", { name: "Needs rework" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Mark as fixed" })).toBeVisible();
     }
     expect(await screen.findByText("Awaiting my review (0)")).toBeInTheDocument();
+  });
+
+  it("lets the assignee open a rejected fix from notifications and submit it for review again", async () => {
+    const base = buildRuntimeTicketDetail("KBC-000001");
+    const reason = "The error still happens on mobile.";
+    const note = "Retested the account on mobile and verified the learner can sign in.";
+    let review = {
+      id: "review-1", state: "returned", reviewerId: 78, reviewerName: "Aya Khater", fixedByName: "Ayman Badewi",
+      fixedAt: "2026-06-14T10:00:00Z", note: "Original fix", attachmentIds: [], returnReason: reason,
+    };
+    const originalFetch = globalThis.fetch;
+    const writes: unknown[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("/api/admin/notifications")) {
+        return Response.json({ notifications: [{
+          id: 301, eventType: "resolution_review_returned", actorType: "admin", actorLabel: "Aya Khater",
+          ticketId: base.ticket.id, learnerName: base.ticket.learnerName, requesterRole: "user",
+          status: "Open", statusReason: "", createdAt: "2026-06-14T11:00:00Z",
+          isCurrent: review.state === "returned", payload: { returnReason: reason },
+        }] });
+      }
+      if (url === `/api/admin/tickets/${base.ticket.id}`) {
+        if (init?.method === "PATCH") {
+          writes.push(JSON.parse(String(init.body)));
+          review = { ...review, id: "review-2", state: "pending", note, returnReason: "" };
+        }
+        return Response.json({ ...base, ticket: {
+          ...base.ticket, canRequestResolutionReview: review.state === "returned", resolutionReview: review,
+        } });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+    render(<MemoryRouter initialEntries={["/admin?view=adminDashboard"]}><AgentDashboard /></MemoryRouter>);
+
+    const bell = (await screen.findAllByRole("button", { name: /transfer requests/i })).at(-1)!;
+    await waitFor(() => expect(within(bell).getByText("2")).toBeVisible());
+    fireEvent.pointerDown(bell, { button: 0, ctrlKey: false });
+    const alert = await screen.findByRole("button", { name: /Fix rejected.*The error still happens on mobile/ });
+    fireEvent.click(within(alert).getByRole("button", { name: "Open Ticket" }));
+    expect(await screen.findByRole("heading", { name: "Needs rework" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Mark as fixed" }));
+    const dialog = await screen.findByRole("dialog", { name: /Mark as fixed/ });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Fix note" }), { target: { value: note } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mark as fixed" }));
+    await waitFor(() => expect(writes).toEqual([{
+      resolutionReviewAction: "request", resolutionReviewId: "review-1", note,
+    }]));
+    expect(await screen.findByRole("heading", { name: /Awaiting review by Aya Khater/ })).toBeVisible();
   });
 
   it("claims an unassigned ticket only after the explicit claim action", async () => {

@@ -51,20 +51,23 @@ class TicketResolutionReviewTests(SimpleTestCase):
             self.assertEqual(services.list_admin_notifications("reviewer", "session")["resolutionReviewQueue"], [queued])
         self.assertEqual(query.call_args.args[1], [str(self.reviewer["id"])])
 
-    def test_inactivity_does_not_close_a_ticket_that_entered_review_since_the_queue_read(self):
+    def test_inactivity_does_not_close_a_ticket_awaiting_review_or_rework(self):
         queued = self.make_ticket(status="Open", learner_email="other@example.com")
         locked = {**self.make_pending_ticket(), "status": "Open"}
-        with (
-            patch.object(services, "_CHAT_INACTIVITY_AUTO_CLOSE_MINUTES", 4),
-            patch.object(services.transaction, "atomic", return_value=nullcontext()),
-            patch.object(services, "run_query", return_value=[queued]),
-            patch.object(services, "run_query_one", return_value=locked) as locked_query,
-            patch.object(services, "apply_ticket_chat_history_sync") as sync_history,
-        ):
-            result = services.sync_open_ticket_inactivity(public_id=queued["public_id"])
-        self.assertEqual(result, {"scanned": 1, "reminded": 0, "closed": 0})
-        locked_query.assert_called_once()
-        sync_history.assert_not_called()
+        for state in ("pending", "returned"):
+            locked["metadata"]["resolution_review"]["state"] = state
+            with (
+                self.subTest(state=state),
+                patch.object(services, "_CHAT_INACTIVITY_AUTO_CLOSE_MINUTES", 4),
+                patch.object(services.transaction, "atomic", return_value=nullcontext()),
+                patch.object(services, "run_query", return_value=[queued]),
+                patch.object(services, "run_query_one", return_value=locked) as locked_query,
+                patch.object(services, "apply_ticket_chat_history_sync") as sync_history,
+            ):
+                result = services.sync_open_ticket_inactivity(public_id=queued["public_id"])
+                self.assertEqual(result, {"scanned": 1, "reminded": 0, "closed": 0})
+                locked_query.assert_called_once()
+                sync_history.assert_not_called()
 
     def test_mark_fixed_persists_internal_review_evidence_without_closing_or_sending_mail(self):
         ticket = self.make_ticket(learner_email="other@example.com")
@@ -133,6 +136,8 @@ class TicketResolutionReviewTests(SimpleTestCase):
             patch.object(services, "insert_history_event") as history,
             patch.object(services, "fetch_admin_ticket_detail", return_value={"ticket": {"status": "Pending"}}),
         ):
+            with self.assertRaisesMessage(services.ApiError, "Write a reason for rejecting this fix"):
+                services.update_ticket_resolution_review(ticket["public_id"], self.reviewer, action="return", review_id="review-1", note="   ", images=[])
             with self.assertRaisesMessage(services.ApiError, "Only the assigned reviewer"):
                 services.update_ticket_resolution_review(ticket["public_id"], self.agent, action="return", review_id="review-1", note="Still broken", images=[])
             with self.assertRaisesMessage(services.ApiError, "This resolution review has changed"):
@@ -144,6 +149,14 @@ class TicketResolutionReviewTests(SimpleTestCase):
         self.assertEqual((review["state"], review["returnReason"]), ("returned", "Still broken"))
         self.assertTrue(services.ticket_can_request_resolution_review({**ticket, "metadata": {"resolution_review": review}}))
         self.assertEqual(history.call_args.args[1], "resolution_review_returned")
+        payload = history.call_args.args[3]
+        self.assertEqual(payload["toAgentId"], self.agent["id"])
+        self.assertTrue(services.is_current_admin_notification_history_item(
+            "resolution_review_returned", payload, {"resolution_review": review},
+        ))
+        self.assertFalse(services.is_current_admin_notification_history_item(
+            "resolution_review_returned", payload, {"resolution_review": {**review, "id": "review-2", "state": "pending"}},
+        ))
 
     def test_closure_requires_the_current_reviewers_approval_and_uses_normal_email_path(self):
         ticket = self.make_pending_ticket()

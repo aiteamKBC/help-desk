@@ -18,7 +18,7 @@ export function ResolutionReviewDialog({ ticketId, action, onClose, onConfirm }:
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const markingFixed = action === "request";
-  const actionLabel = markingFixed ? "Mark as fixed" : "Send back";
+  const actionLabel = markingFixed ? "Mark as fixed" : "Reject fix";
   const canConfirm = markingFixed ? meetsClosureEvidenceRequirement(note, images) : Boolean(note.trim());
 
   async function confirm() {
@@ -41,12 +41,12 @@ export function ResolutionReviewDialog({ ticketId, action, onClose, onConfirm }:
         <DialogHeader>
           <DialogTitle>{actionLabel} · {ticketId}</DialogTitle>
           <DialogDescription>
-            {markingFixed ? "Send the ticket to its requester for review. Add an evidence image or describe the fix in at least 50 characters." : "Tell the support agent what still needs to be fixed."}
+            {markingFixed ? "Send the ticket to the reviewer. Add an evidence image or describe the fix in at least 50 characters." : "The ticket will show Needs rework. Explain what still needs to be fixed."}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-2">
-          <Label htmlFor="resolution-review-note">{markingFixed ? "Fix note" : "Return reason"}</Label>
-          <Textarea id="resolution-review-note" rows={4} maxLength={5000} value={note} disabled={saving}
+          <Label htmlFor="resolution-review-note">{markingFixed ? "Fix note" : "Rejection reason"}</Label>
+          <Textarea id="resolution-review-note" rows={4} maxLength={5000} value={note} disabled={saving} required={!markingFixed}
             onChange={(event) => setNote(event.target.value)} />
         </div>
         {markingFixed && (
@@ -56,7 +56,7 @@ export function ResolutionReviewDialog({ ticketId, action, onClose, onConfirm }:
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <DialogFooter>
           <Button type="button" variant="outline" disabled={saving} onClick={onClose}>Cancel</Button>
-          <Button type="button" disabled={saving || !canConfirm} onClick={() => void confirm()}>
+          <Button type="button" variant={markingFixed ? "default" : "destructive"} disabled={saving || !canConfirm} onClick={() => void confirm()}>
             {saving && <LoaderCircle className="mr-2 h-4 w-4 animate-spin" />}
             {actionLabel}
           </Button>

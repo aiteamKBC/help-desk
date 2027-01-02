@@ -12996,7 +12996,7 @@ def process_ticket_chat_inactivity(
     if _CHAT_INACTIVITY_REMINDER_MINUTES <= 0 and _CHAT_INACTIVITY_AUTO_CLOSE_MINUTES <= 0:
         return None
 
-    if sanitize_text(ticket.get("status")) != "Open" or ticket_is_awaiting_resolution_review(ticket):
+    if sanitize_text(ticket.get("status")) != "Open" or get_ticket_resolution_review(ticket).get("state") in {"pending", "returned"}:
         return None
 
     if is_ticket_chat_closed(ticket.get("status"), ticket.get("conversation_status")):
@@ -13211,7 +13211,7 @@ def sync_open_ticket_inactivity(
         return result
 
     for ticket in tickets:
-        if ticket_is_awaiting_resolution_review(ticket):
+        if get_ticket_resolution_review(ticket).get("state") in {"pending", "returned"}:
             continue
         if not is_coverage_ticket_record(ticket):
             with transaction.atomic():
@@ -17558,6 +17558,10 @@ def is_current_admin_notification_history_item(event_type: Any, payload: Any, ti
     normalized_event_type = sanitize_text(event_type)
     normalized_ticket_metadata = normalize_json_object(ticket_metadata)
 
+    if normalized_event_type == "resolution_review_returned":
+        review = get_ticket_resolution_review({"metadata": normalized_ticket_metadata})
+        return review.get("state") == "returned" and review.get("id") == normalize_json_object(payload).get("id")
+
     if normalized_event_type == "transfer_requested":
         return do_transfer_request_payloads_match(
             payload,
@@ -17630,7 +17634,8 @@ def serialize_admin_notification_log_item(row: dict[str, Any]) -> dict[str, Any]
         "requesterRole": get_ticket_requester_role(ticket_metadata),
         "status": row["status"],
         "statusReason": row.get("status_reason") or "",
-        "isCurrent": is_current_admin_notification_history_item(row.get("event_type"), normalized_payload, ticket_metadata),
+        "isCurrent": is_current_admin_notification_history_item(row.get("event_type"), normalized_payload, ticket_metadata)
+        and (row.get("event_type") != "resolution_review_returned" or (row["status"] != "Closed" and not row.get("is_archived"))),
     }
 
 
@@ -17653,6 +17658,7 @@ def list_admin_notifications(actor_username: Any, instance_id: Any, *, limit: An
           t.status,
           t.status_reason,
           t.metadata,
+          t.is_archived,
           t.conversation_id,
           c.metadata AS conversation_metadata,
           l.full_name AS learner_name,
@@ -17672,11 +17678,12 @@ def list_admin_notifications(actor_username: Any, instance_id: Any, *, limit: An
           OR (h.event_type = 'transfer_request_accepted' AND COALESCE(h.payload ->> 'fromAgentId', '') = %s)
           OR (h.event_type = 'transfer_request_rejected' AND COALESCE(h.payload ->> 'fromAgentId', '') = %s)
           OR (h.event_type = 'coverage_tutor_response' AND COALESCE(h.payload ->> 'toAgentId', '') = %s)
+          OR (h.event_type = 'resolution_review_returned' AND h.payload ->> 'toAgentId' = %s)
         ORDER BY h.created_at DESC, h.id DESC
         LIMIT %s
         """,
         # Read a few extra rows so hidden items do not shorten the list.
-        [actor_id, actor_id, actor_id, actor_id, actor_id, actor_id, actor_id, resolved_limit + 50],
+        [actor_id] * 8 + [resolved_limit + 50],
     )
     notifications = filter_admin_tickets_for_actor(notifications, actor)
     hidden_keys = get_account_dismissed_notification_keys(
@@ -17801,6 +17808,7 @@ def update_ticket_resolution_review(
 ) -> dict[str, Any]:
     if not is_active_staff_support_account(actor):
         raise ApiError(403, "You do not have permission to edit resolution reviews.")
+    note = sanitize_text(note)
     if len(note) > 5000:
         raise ApiError(400, "The review note is too long.")
     if action == "request":
@@ -17808,7 +17816,7 @@ def update_ticket_resolution_review(
             raise ApiError(400, f"Attach an evidence image or write an internal note of at least {MIN_CLOSURE_NOTE_LENGTH} characters.")
         validate_closure_evidence_images(images)
     elif images or not note:
-        raise ApiError(400, "Write a reason for returning this ticket.")
+        raise ApiError(400, "Write a reason for rejecting this fix.")
 
     stored_images: list[dict[str, Any]] = []
     try:
@@ -17816,7 +17824,7 @@ def update_ticket_resolution_review(
             ticket = run_query_one(
                 """
                 SELECT t.id, t.public_id, t.status, t.is_archived, t.metadata,
-                       t.technical_subcategory, t.assigned_team
+                       t.technical_subcategory, t.assigned_team, t.assigned_agent_id
                 FROM tickets t
                 WHERE t.public_id = %s
                 FOR UPDATE OF t
@@ -17866,7 +17874,10 @@ def update_ticket_resolution_review(
                     """,
                     [json.dumps({RESOLUTION_REVIEW_METADATA_KEY: review}), len(stored_images), ticket["id"]],
                 )
-            insert_history_event(ticket["id"], event, history_actor, {**review, "note": note})
+            history_payload = {**review, "note": note}
+            if action == "return" and ticket.get("assigned_agent_id"):
+                history_payload["toAgentId"] = int(ticket["assigned_agent_id"])
+            insert_history_event(ticket["id"], event, history_actor, history_payload)
             detail = fetch_admin_ticket_detail(public_id)
             if not detail:
                 raise ApiError(404, "Ticket not found.")

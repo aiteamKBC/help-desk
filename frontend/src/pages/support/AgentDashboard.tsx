@@ -2677,6 +2677,8 @@ const AgentDashboard = () => {
       const rightTransferredAt = Date.parse(rightTicket.pendingLearningPlanTransferNotification?.transferredAt || rightTicket.updatedAt || "");
       return (Number.isNaN(rightTransferredAt) ? 0 : rightTransferredAt) - (Number.isNaN(leftTransferredAt) ? 0 : leftTransferredAt);
     });
+  const reworkNotifications = notificationLog.filter((item) => item.eventType === "resolution_review_returned"
+    && item.isCurrent && !dismissedNotificationKeys.has(`log:${item.id}`));
   const totalAdminNotificationCount = supportQueueNotifications.length
     + pendingTransferRequests.length
     + pendingEscalationNotifications.length
@@ -2687,6 +2689,7 @@ const AgentDashboard = () => {
     + coverageTicketNotifications.length
     + learningPlanTransferNotifications.length
     + coverageTutorResponseNotifications.length
+    + reworkNotifications.length
     + (resolutionReviewQueue?.length ?? 0);
   // "Dismiss all" clears this admin's informational alerts only. Alerts that
   // need a decision (transfer requests, escalations, Teams calls, waiting live
@@ -6906,12 +6909,16 @@ const AgentDashboard = () => {
     syncDetailAcrossViews(result);
     if (action === "return") {
       setResolutionReviewQueue((items) => items?.filter((item) => item.ticketId !== ticket.id) ?? null);
-    } else if (result.ticket.resolutionReview?.reviewerId === accessSession?.id) {
-      void fetchNotificationLog().catch(() => {});
+    }
+    if (action === "return" || ticket.resolutionReview?.state === "returned" || result.ticket.resolutionReview?.reviewerId === accessSession?.id) {
+      const reviewSession = sessionRef.current;
+      void fetchNotificationLog().then((items) => {
+        if (isCurrentDashboardSession(reviewSession)) setNotificationLog(items);
+      }).catch(() => {});
     }
     void loadDashboardTicketPage({ silent: true });
     void loadDashboardMetrics({ silent: true });
-    toast.success(action === "request" ? "Ticket marked fixed and sent for review." : "Ticket sent back to support.");
+    toast.success(action === "request" ? "Ticket marked fixed and sent for review." : "Fix rejected. The ticket needs rework.");
   }
 
   async function updateDashboardTicketStatus(ticket: TicketSummary, status: TicketSummary["status"], note: string, closureNotification?: ClosureNotificationInput, reviewId?: string) {
@@ -8595,6 +8602,7 @@ const AgentDashboard = () => {
                         escalationUpdates={escalationClosureNotifications}
                         decisionUpdates={transferDecisionNotifications}
                         notificationLog={archivedNotificationLog}
+                        reworkNotifications={reworkNotifications}
                         resolutionReviewQueue={resolutionReviewQueue ?? []}
                         activeTicketId={activeTransferRequestTicketId}
                         onDecision={handleTransferRequestDecision}
@@ -8665,6 +8673,7 @@ const AgentDashboard = () => {
                           escalationUpdates={escalationClosureNotifications}
                           decisionUpdates={transferDecisionNotifications}
                           notificationLog={archivedNotificationLog}
+                          reworkNotifications={reworkNotifications}
                           resolutionReviewQueue={resolutionReviewQueue ?? []}
                           activeTicketId={activeTransferRequestTicketId}
                           onDecision={handleTransferRequestDecision}
@@ -9618,7 +9627,7 @@ const AgentDashboard = () => {
               {activeDetail.ticket.resolutionReview && (
                 <section className="space-y-2 rounded-xl border border-primary/20 bg-primary/5 p-4">
                   <h3 className="text-sm font-semibold">
-                    {activeResolutionReview ? `Fixed · Awaiting review by ${activeResolutionReview.reviewerName}` : "Fix returned to support"}
+                    {activeResolutionReview ? `Fixed · Awaiting review by ${activeResolutionReview.reviewerName}` : "Needs rework"}
                   </h3>
                   {activeResolutionReview ? (
                     <>
@@ -9630,6 +9639,16 @@ const AgentDashboard = () => {
                         files={activeDetail.attachments.filter((file) => activeResolutionReview.attachmentIds.includes(file.id))} />
                     </>
                   ) : <p className="whitespace-pre-wrap break-words text-sm">{activeDetail.ticket.resolutionReview.returnReason}</p>}
+                  {activeResolutionReview && isActiveResolutionReviewer && (
+                    <div className="flex flex-wrap gap-2 pt-2">
+                      <Button type="button" variant="outline" className="text-destructive" disabled={isSaving || activeTicketIsArchived}
+                        onClick={() => setResolutionReviewDialog({ ticket: activeDetail.ticket, action: "return" })}>Reject fix</Button>
+                      <Button type="button" disabled={isSaving || activeTicketIsArchived}
+                        onClick={() => { setCloseResolutionReviewId(activeResolutionReview.id); setStandardCloseDialogOpen(true); }}>
+                        Approve &amp; close
+                      </Button>
+                    </div>
+                  )}
                 </section>
               )}
 
@@ -10114,18 +10133,14 @@ const AgentDashboard = () => {
                 {canMarkTicketFixed(activeDetail.ticket) && (
                   <Button type="button" disabled={isSaving} onClick={() => setResolutionReviewDialog({ ticket: activeDetail.ticket, action: "request" })}>Mark as fixed</Button>
                 )}
-                {isActiveResolutionReviewer && (
-                  <Button type="button" variant="outline" disabled={isSaving}
-                    onClick={() => setResolutionReviewDialog({ ticket: activeDetail.ticket, action: "return" })}>Send back</Button>
-                )}
-                {(!activeResolutionReview || isActiveResolutionReviewer) && (
+                {!activeResolutionReview && (
                   <Button
-                    variant={isActiveResolutionReviewer ? "default" : "outline"}
+                    variant="outline"
                     className="w-full sm:w-auto"
-                    onClick={() => { setCloseResolutionReviewId(activeResolutionReview?.id); setStandardCloseDialogOpen(true); }}
+                    onClick={() => { setCloseResolutionReviewId(undefined); setStandardCloseDialogOpen(true); }}
                     disabled={isSaving || activeTicketIsArchived}
                   >
-                    {isActiveResolutionReviewer ? "Approve & close" : <><X className="h-4 w-4 mr-2" /> Close</>}
+                    <X className="h-4 w-4 mr-2" /> Close
                   </Button>
                 )}
                 <CloseTicketDialog
@@ -11008,6 +11023,7 @@ const AdminNotificationsPanel = ({
   escalationUpdates,
   decisionUpdates,
   notificationLog,
+  reworkNotifications,
   resolutionReviewQueue,
   activeTicketId,
   onDecision,
@@ -11039,6 +11055,7 @@ const AdminNotificationsPanel = ({
   escalationUpdates: TicketSummary[];
   decisionUpdates: TicketSummary[];
   notificationLog: AdminNotificationLogItem[];
+  reworkNotifications: AdminNotificationLogItem[];
   resolutionReviewQueue: ResolutionReviewQueueItem[];
   activeTicketId: string;
   onDecision: (ticket: TicketSummary, action: "accept" | "reject") => Promise<void>;
@@ -11090,6 +11107,7 @@ const AdminNotificationsPanel = ({
     && escalationUpdates.length === 0
     && decisionUpdates.length === 0
     && notificationLog.length === 0
+    && reworkNotifications.length === 0
     && resolutionReviewQueue.length === 0
   ) {
     return (
@@ -11114,6 +11132,9 @@ const AdminNotificationsPanel = ({
               <span className="block">Fixed · Awaiting your review</span>
             </span>
           </Button>
+        ))}
+        {reworkNotifications.map((item) => (
+          <AdminNotificationLogCard key={item.id} item={item} onOpenTicket={onOpenTicket} onDismiss={onDismissLogItem} />
         ))}
         {supportQueueTickets.length > 0 ? (
           <div className="px-1 pt-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
@@ -11747,6 +11768,7 @@ const AdminNotificationLogCard = ({
   const tone = getActivityEventTone(item.eventType);
   const detail = getAdminNotificationLogDetail(item);
   const canOpenTicket = Boolean(item.ticketId);
+  const isReworkNotification = item.eventType === "resolution_review_returned";
 
   return (
     <div
@@ -11782,11 +11804,13 @@ const AdminNotificationLogCard = ({
           <div className="mt-2">
             <RequesterRoleBadge role={item.requesterRole} source={item.requesterSource} className="border-primary/20 bg-primary/5 text-primary" />
           </div>
-          <div className="mt-2 text-sm font-medium text-foreground">
-            {getActivityEventSummary(item)}
-          </div>
+          {!isReworkNotification && (
+            <div className="mt-2 text-sm font-medium text-foreground">
+              {getActivityEventSummary(item)}
+            </div>
+          )}
           {detail ? (
-            <div className="mt-2 rounded-xl border bg-secondary/30 px-3 py-2 text-sm leading-6 text-foreground">
+            <div className="mt-2 whitespace-pre-wrap break-words rounded-xl border bg-secondary/30 px-3 py-2 text-sm leading-6 text-foreground">
               {detail}
             </div>
           ) : null}
@@ -11794,7 +11818,7 @@ const AdminNotificationLogCard = ({
             {formatDateTime(item.createdAt)}
           </div>
         </div>
-        <StatusBadge status={item.status} label={getDisplayedTicketStatus(item)} />
+        <StatusBadge status={item.status} label={item.isCurrent && isReworkNotification ? "Needs rework" : getDisplayedTicketStatus(item)} />
       </div>
       <div className="mt-3 flex gap-2">
         <Button
@@ -18384,7 +18408,7 @@ function getDisplayedTicketStatusReason(source: {
   resolutionReview?: ResolutionReview | null;
 }) {
   if (source.resolutionReview?.state === "pending") return `Awaiting review by ${source.resolutionReview.reviewerName}`;
-  if (source.resolutionReview?.state === "returned") return "Fix returned to support";
+  if (source.resolutionReview?.state === "returned") return "Needs rework";
   if (!source.statusReason) {
     return "-";
   }
@@ -18403,6 +18427,7 @@ function getDisplayedTicketStatus(source: {
   resolutionReview?: ResolutionReview | null;
 }) {
   if (source.resolutionReview?.state === "pending") return "Fixed";
+  if (source.resolutionReview?.state === "returned") return "Needs rework";
   if (source.status === "Open" && source.isReopened) return "Reopened";
   return source.status || "-";
 }
@@ -20048,7 +20073,7 @@ interface ActivityPayloadEntry {
 
 const activityEventLabels: Record<string, string> = {
   resolution_review_requested: "Marked fixed for review",
-  resolution_review_returned: "Fix returned to support",
+  resolution_review_returned: "Fix rejected",
   resolution_review_approved: "Fix approved",
   assignment_changed: "Assignment Updated",
   chat_history_synced: "Chat History Synced",
@@ -20388,6 +20413,8 @@ function getAdminNotificationLogDetail(item: AdminNotificationLogItem) {
   const replyText = getActivityPayloadTextValue(item.payload.replyText);
 
   switch (item.eventType) {
+    case "resolution_review_returned":
+      return getActivityPayloadTextValue(item.payload.returnReason);
     case "transfer_requested":
       return reason;
     case "escalation_notified":
